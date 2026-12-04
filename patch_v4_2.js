@@ -1,5 +1,6 @@
 /**
  * ============================================================================
+ * [DÁN LÊN GITHUB] — TỆP: patch_v4_2.js (nằm cùng thư mục với saas_pro_v4.html)
  * AI FB GROUP STUDIO — BẢN VÁ NÂNG CẤP GIAI ĐOẠN 2 (v4.2 CLOUD SECURITY)
  * ----------------------------------------------------------------------------
  * Cơ chế: Bản vá nhẹ (Plug-in Patch) chạy phủ trên bản chính `saas_pro_v4.html`
@@ -339,21 +340,43 @@
         refreshPlanBadgeUI();
     };
 
+    // Hiển thị lỗi lên tất cả khung báo lỗi + bật Toast nổi để tránh bị che do trùng form
+    function notifyAuthFailure(msg) {
+        document.querySelectorAll('#authErrorBox').forEach(box => {
+            box.textContent = msg;
+            box.classList.remove('hidden');
+        });
+        if (typeof window.showToast === 'function') {
+            window.showToast(msg, 'error');
+        }
+    }
+
+    // Ẩn toàn bộ lớp phủ đăng nhập (xử lý an toàn cả khi file HTML bị dán chồng)
+    function hideAllAuthOverlays() {
+        document.querySelectorAll('#authGateOverlay').forEach(el => el.classList.add('hidden'));
+    }
+
     const origHandleAuthSubmit = window.handleAuthSubmit;
     window.handleAuthSubmit = async function patchedHandleAuthSubmit(e) {
         e.preventDefault();
-        const identifier = document.getElementById('authIdentifierInput').value.trim().toLowerCase().replace(/\s+/g, '');
-        const password = document.getElementById('authPasswordInput').value;
-        const confirmPassword = document.getElementById('authConfirmPasswordInput').value;
-        const licenseKey = document.getElementById('authLicenseKeyInput').value.trim().toUpperCase();
+        const form = e && e.target ? e.target : null;
+        const getVal = (id) => {
+            const el = (form && form.querySelector(`#${id}`)) || document.getElementById(id);
+            return el ? el.value : '';
+        };
+
+        const identifier = getVal('authIdentifierInput').trim().toLowerCase().replace(/\s+/g, '');
+        const password = getVal('authPasswordInput');
+        const confirmPassword = getVal('authConfirmPasswordInput');
+        const licenseKey = getVal('authLicenseKeyInput').trim().toUpperCase();
         const currentMode = detectCurrentAuthMode();
 
         if (!window.validateIdentifier(identifier)) {
-            window.showAuthError('Vui lòng nhập đúng định dạng Gmail hoặc Số điện thoại!');
+            notifyAuthFailure('Vui lòng nhập đúng định dạng Gmail hoặc Số điện thoại!');
             return;
         }
         if (currentMode === 'register' && password !== confirmPassword) {
-            window.showAuthError('Mật khẩu xác nhận không khớp!');
+            notifyAuthFailure('Mật khẩu xác nhận không khớp!');
             return;
         }
 
@@ -361,11 +384,13 @@
 
         // LUỒNG A: XÁC THỰC TRỰC TIẾP TRÊN CLOUD BACKEND (CHỐNG F12 100%)
         if (cloudUrl) {
+            const submitBtn = (form && form.querySelector('#authSubmitBtn, button[type="submit"]')) || document.getElementById('authSubmitBtn');
+            const oldText = submitBtn ? submitBtn.textContent : '';
             try {
-                const submitBtn = document.getElementById('authSubmitBtn');
-                const oldText = submitBtn.textContent;
-                submitBtn.disabled = true;
-                submitBtn.textContent = '☁️ Đang xác thực Cloud & Mã thiết bị...';
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = '☁️ Đang xác thực Cloud & Mã thiết bị...';
+                }
 
                 const passHash = await window.hashStringSHA256('FB_AI_STAGE2_CLOUD_PASS|' + identifier + '|' + password);
                 const res = await cloudFetch('/api/auth/verify', 'POST', {
@@ -376,17 +401,20 @@
                     deviceId: patchState.deviceId
                 });
 
-                submitBtn.disabled = false;
-                submitBtn.textContent = oldText;
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = oldText;
+                }
 
                 if (!res.ok || !res.data?.valid) {
-                    window.showAuthError(res.data?.reason || 'Xác thực Cloud thất bại! Kiểm tra lại tài khoản hoặc mã bản quyền.');
+                    notifyAuthFailure(res.data?.reason || 'Xác thực Cloud thất bại! Kiểm tra lại tài khoản hoặc mã bản quyền.');
                     return;
                 }
 
                 const d = res.data;
                 const token = await window.hashStringSHA256('CLOUD_USER_TOKEN|' + identifier);
                 window.unlockAppSession(token, d.maskedId || identifier, false, d.formattedDate, d.expiresAt);
+                hideAllAuthOverlays();
 
                 const s = getSessionObj() || {};
                 s.identifier = identifier;
@@ -402,10 +430,11 @@
                 window.showToast(`☁️ Kích hoạt Cloud thành công! Gói ${s.plan} • Thiết bị ${patchState.deviceId} • HSD ${d.formattedDate}.`, 'success');
                 return;
             } catch (err) {
-                const submitBtn = document.getElementById('authSubmitBtn');
-                submitBtn.disabled = false;
-                submitBtn.textContent = currentMode === 'register' ? 'Đăng Ký & Kích Hoạt Bản Quyền' : 'Xác Thực Quyền & Mở Khóa Tool';
-                window.showAuthError('Không thể kết nối máy chủ bản quyền Cloud! Vui lòng kiểm tra mạng hoặc liên hệ Chủ sở hữu.');
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = oldText || (currentMode === 'register' ? 'Đăng Ký & Kích Hoạt Bản Quyền' : 'Xác Thực Quyền & Mở Khóa Tool');
+                }
+                notifyAuthFailure('Không thể kết nối máy chủ bản quyền Cloud! Vui lòng kiểm tra mạng hoặc liên hệ Chủ sở hữu.');
                 return;
             }
         }
@@ -413,7 +442,7 @@
         // LUỒNG B: CHẾ ĐỘ DỰ PHÒNG NỘI BỘ NÂNG CAO
         const revoked = getLocalRevokedMap();
         if (revoked[identifier]) {
-            window.showAuthError('Tài khoản này đang bị tạm khóa quyền sử dụng bởi Chủ sở hữu!');
+            notifyAuthFailure('Tài khoản này đang bị tạm khóa quyền sử dụng bởi Chủ sở hữu!');
             return;
         }
 
@@ -424,7 +453,7 @@
             licRec.boundDevices = Array.isArray(licRec.boundDevices) ? licRec.boundDevices : [];
             if (!licRec.boundDevices.includes(patchState.deviceId)) {
                 if (licRec.boundDevices.length >= maxDev) {
-                    window.showAuthError(`Mã bản quyền này đã đạt giới hạn tối đa ${maxDev} thiết bị (${licRec.boundDevices.join(', ')}). Liên hệ Chủ sở hữu để gỡ máy cũ!`);
+                    notifyAuthFailure(`Mã bản quyền này đã đạt giới hạn tối đa ${maxDev} thiết bị (${licRec.boundDevices.join(', ')}). Liên hệ Chủ sở hữu để gỡ máy cũ!`);
                     return;
                 }
                 licRec.boundDevices.push(patchState.deviceId);
@@ -435,6 +464,7 @@
         await origHandleAuthSubmit(e);
         const s = getSessionObj();
         if (s && !s.isOwner) {
+            hideAllAuthOverlays();
             s.identifier = identifier;
             s.plan = (licRec && licRec.plan) ? licRec.plan : 'Pro';
             s.licenseKey = licenseKey || s.licenseKey || '';
@@ -445,32 +475,61 @@
         }
     };
 
-    // Đăng nhập Chủ sở hữu qua Cloud Server
+    // Đăng nhập Chủ sở hữu qua Cloud Server (đọc chính xác ô mật khẩu trong form đang bấm)
     const origHandleOwnerLogin = window.handleOwnerLogin;
     window.handleOwnerLogin = async function patchedHandleOwnerLogin(e) {
         e.preventDefault();
-        const secret = document.getElementById('ownerMasterSecretInput').value.trim();
-        const cloudUrl = getCloudApiUrl();
+        const form = e && e.target ? e.target : null;
+        const secretEl = (form && form.querySelector('#ownerMasterSecretInput, input[type="password"]'))
+            || document.getElementById('ownerMasterSecretInput');
+        const secret = (secretEl ? secretEl.value : '').trim();
 
+        if (!secret) {
+            notifyAuthFailure('Vui lòng nhập Mã Bí Mật Chủ Sở Hữu!');
+            return;
+        }
+
+        const cloudUrl = getCloudApiUrl();
         if (cloudUrl) {
+            const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+            const oldText = submitBtn ? submitBtn.textContent : '';
             try {
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = '☁️ Đang xác thực Chủ Tool trên Cloud...';
+                }
+
                 const res = await cloudFetch('/api/owner/login', 'POST', { secret });
+
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = oldText;
+                }
+
                 if (res.ok && res.data?.ok && res.data?.ownerToken) {
                     sessionStorage.setItem(OWNER_TOKEN_KEY, res.data.ownerToken);
                     const ownerTokenHash = await window.hashStringSHA256('CLOUD_MASTER_OWNER');
                     window.unlockAppSession(ownerTokenHash, '👑 Chủ Sở Hữu (Cloud)', true, 'Vĩnh viễn', null);
+                    hideAllAuthOverlays();
                     refreshPlanBadgeUI();
                     window.showToast('☁️ Đăng nhập Chủ sở hữu qua Cloud Server thành công!', 'success');
                     return;
                 }
-                window.showAuthError(res.data?.reason || 'Mã Bí Mật Chủ Sở Hữu trên Cloud Server không chính xác!');
+
+                notifyAuthFailure(res.data?.reason || `Cloud từ chối đăng nhập (HTTP ${res.status}). Kiểm tra lại OWNER_SECRET & KV trên Cloudflare!`);
                 return;
-            } catch (_) {
-                window.showToast('Cloud Server chưa phản hồi, thử xác thực chế độ cục bộ...', 'warning');
+            } catch (err) {
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = oldText;
+                }
+                window.showToast('Cloud Server chưa phản hồi (' + err.message + '), chuyển sang xác thực cục bộ...', 'warning');
             }
         }
 
         await origHandleOwnerLogin(e);
+        const s = getSessionObj();
+        if (s && s.isOwner) hideAllAuthOverlays();
         refreshPlanBadgeUI();
     };
 
