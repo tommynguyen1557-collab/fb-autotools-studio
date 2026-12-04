@@ -574,6 +574,106 @@
     // =========================================================================
     // 6. NÂNG CẤP TRUNG TÂM QUẢN TRỊ CHỦ SỞ HỮU (CLOUD REMOTE CONTROL)
     // =========================================================================
+
+    /**
+     * Quét toàn bộ danh sách khách hàng cũ đã cấp quyền lưu cục bộ trong trình duyệt
+     * (hỗ trợ cả bản cũ index.html lẫn bản saas_pro_v4.html) để chuyển lên Cloud 1-Click.
+     */
+    function collectLocalLegacyLicenses() {
+        const merged = new Map();
+        const addList = (arr) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach(item => {
+                if (!item || !item.identifier) return;
+                const key = String(item.identifier).trim().toLowerCase();
+                if (key && !merged.has(key)) {
+                    merged.set(key, item);
+                }
+            });
+        };
+
+        try {
+            if (typeof window.getCoreVault === 'function') {
+                addList(window.getCoreVault()?.issuedLicenses);
+            }
+        } catch (_) {}
+
+        ['FB_AI_STUDIO_SAAS_V4_VAULT', 'FB_AI_STUDIO_CORE_VAULT_V1'].forEach(storageKey => {
+            try {
+                const raw = localStorage.getItem(storageKey);
+                if (raw) addList(JSON.parse(raw)?.issuedLicenses);
+            } catch (_) {}
+        });
+
+        return Array.from(merged.values());
+    }
+
+    /**
+     * Đẩy toàn bộ khách hàng cũ từ trình duyệt lên máy chủ Cloudflare KV chỉ với 1 bấm.
+     */
+    async function migrateLocalLicensesToCloud(triggerBtn = null) {
+        const ownerToken = sessionStorage.getItem(OWNER_TOKEN_KEY) || '';
+        if (!getCloudApiUrl() || !ownerToken) {
+            window.showToast('Vui lòng đăng xuất và đăng nhập lại bằng tab 👑 Chủ Tool để đồng bộ Cloud!', 'warning');
+            return;
+        }
+
+        const cloudIds = new Set((patchState.cloudLicensesCache || []).map(i => (i.identifier || '').toLowerCase()));
+        const pendingLocal = collectLocalLegacyLicenses().filter(i => i.identifier && !cloudIds.has(i.identifier.toLowerCase()));
+
+        if (!pendingLocal.length) {
+            window.showToast('Toàn bộ khách hàng cũ đã có mặt đầy đủ trên Cloud Server!', 'info');
+            return;
+        }
+
+        const oldBtnText = triggerBtn ? triggerBtn.textContent : '';
+        if (triggerBtn) {
+            triggerBtn.disabled = true;
+            triggerBtn.textContent = `☁️ Đang chuyển 0/${pendingLocal.length} khách lên Cloud...`;
+        }
+
+        let successCount = 0;
+        for (let i = 0; i < pendingLocal.length; i++) {
+            const item = pendingLocal[i];
+            const plan = ['Starter', 'Pro', 'Agency'].includes(item.plan) ? item.plan : 'Pro';
+            const maxDevices = Number(item.maxDevices) || (PLAN_QUOTAS[plan]?.maxDevices || 2);
+            let expiryDate = (item.expiryDate || '').trim();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) && item.formattedExpiry) {
+                const parts = item.formattedExpiry.split('/');
+                if (parts.length === 3) expiryDate = `${parts[2]}-${parts[1]}-${parts[0]}`;
+            }
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) expiryDate = '2027-12-31';
+
+            try {
+                const res = await cloudFetch('/api/owner/licenses/issue', 'POST', {
+                    identifier: item.identifier,
+                    plan,
+                    note: item.note || `Khách gói ${plan}`,
+                    expiryDate,
+                    maxDevices
+                }, ownerToken);
+                if (res.ok && res.data?.ok) successCount += 1;
+            } catch (_) {}
+
+            if (triggerBtn) {
+                triggerBtn.textContent = `☁️ Đang chuyển ${i + 1}/${pendingLocal.length} khách lên Cloud...`;
+            }
+        }
+
+        if (triggerBtn) {
+            triggerBtn.disabled = false;
+            triggerBtn.textContent = oldBtnText;
+        }
+
+        await loadAndRenderAdminLicenses();
+        if (successCount > 0) {
+            window.showToast(`☁️ Đã chuyển thành công ${successCount}/${pendingLocal.length} khách hàng cũ lên Cloudflare Cloud!`, 'success');
+        } else {
+            window.showToast('Không đẩy được dữ liệu lên Cloud. Hãy kiểm tra lại kết nối Worker!', 'error');
+        }
+    }
+    window.migrateLocalLicensesToCloud = migrateLocalLicensesToCloud;
+
     async function loadAndRenderAdminLicenses() {
         const cloudUrl = getCloudApiUrl();
         const ownerToken = sessionStorage.getItem(OWNER_TOKEN_KEY) || '';
@@ -608,12 +708,43 @@
         const badge = document.getElementById('issuedLicensesCountBadge');
         badge.textContent = `${items.length} khách • ${isCloudMode ? '☁️ Cloud' : '💻 Nội bộ'}`;
 
+        listEl.innerHTML = '';
+
+        // Tự động phát hiện khách cũ đang lưu trong máy chưa chuyển lên Cloud
+        if (isCloudMode) {
+            const cloudIds = new Set(items.map(i => (i.identifier || '').toLowerCase()));
+            const pendingLocal = collectLocalLegacyLicenses().filter(i => i.identifier && !cloudIds.has(i.identifier.toLowerCase()));
+            if (pendingLocal.length > 0) {
+                const migrateBox = document.createElement('div');
+                migrateBox.className = 'p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2 mb-2';
+                migrateBox.innerHTML = `
+                    <div class="text-xs font-extrabold text-amber-950">
+                        📦 Tìm thấy ${pendingLocal.length} khách hàng cũ đang lưu ở máy này (chưa lên Cloud):
+                    </div>
+                    <div class="pending-names text-[11px] text-amber-800 break-words"></div>
+                    <button type="button" class="btn-migrate-cloud w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">
+                        ⬆️ Chuyển Ngay ${pendingLocal.length} Khách Cũ Lên Cloud (1-Click)
+                    </button>
+                `;
+                migrateBox.querySelector('.pending-names').textContent = pendingLocal
+                    .map(x => `${x.identifier} (${x.plan || 'Pro'} • HSD ${x.formattedExpiry || x.expiryDate})`)
+                    .join('  |  ');
+                const btn = migrateBox.querySelector('.btn-migrate-cloud');
+                btn.onclick = () => migrateLocalLicensesToCloud(btn);
+                listEl.appendChild(migrateBox);
+            }
+        }
+
         if (!items.length) {
-            listEl.innerHTML = '<p class="text-xs text-slate-400 italic py-3 text-center">Chưa có khách hàng nào được cấp quyền.</p>';
+            const emptyMsg = document.createElement('p');
+            emptyMsg.className = 'text-xs text-slate-400 italic py-3 text-center';
+            emptyMsg.textContent = isCloudMode
+                ? 'Kho Cloud hiện đang trống. Bấm nút màu xanh phía trên để chuyển khách cũ lên hoặc tạo khách mới!'
+                : 'Chưa có khách hàng nào được cấp quyền.';
+            listEl.appendChild(emptyMsg);
             return;
         }
 
-        listEl.innerHTML = '';
         const now = Date.now();
 
         items.forEach(item => {
