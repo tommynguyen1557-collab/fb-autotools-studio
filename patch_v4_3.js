@@ -1,23 +1,21 @@
 /**
  * ============================================================================
  * [DÁN LÊN GITHUB] — TỆP: patch_v4_3.js (nằm cùng thư mục với saas_pro_v4.html)
- * AI FB GROUP STUDIO — BẢN VÁ v4.5 (ĐA NICK + TELEGRAM + AUTO SEEDING BÀI NHÓM)
+ * AI FB GROUP STUDIO — BẢN VÁ v4.5.1 (ĐA NICK + TELEGRAM + AUTO SEEDING LINK/ẢNH/VIDEO)
  * ----------------------------------------------------------------------------
  * Tính năng bao gồm:
  *  1. Quản lý Đa Hồ Sơ Tài Khoản Facebook (Multi-Profile Chrome Manager).
  *  2. Tích hợp Telegram Bot Báo Cáo & Phanh An Toàn chống Checkpoint.
- *  3. MỚI (v4.5): Mục độc lập "💬 Seeding Bài Nhóm" trên thanh menu trái:
- *     - Khách chỉ cần dán Link Nhóm (hoặc Link Bài Viết cụ thể), tải Ảnh/Video,
- *       nhập nội dung seeding (hỗ trợ xoay vòng {A|B|C} chống spam) & chọn giờ.
- *     - Hỗ trợ 2 chế độ lịch: Lặp theo chu kỳ phút HOẶC chọn sẵn Khung giờ vàng.
- *     - Tự động bỏ qua bài đã từng seeding để tránh comment trùng lặp.
- *     - Có nút Chạy Thử 1 Lượt Ngay & Bảng Lịch Sử cập nhật thời gian thực.
+ *  3. MỚI (v4.5.1): Mục độc lập "💬 Seeding Bài Nhóm" trên thanh menu trái:
+ *     - Dán Link Nhóm (hoặc Link Bài Viết cụ thể).
+ *     - Ô riêng "🔗 Gắn Link đính kèm vào bình luận" (Link Shopee, TikTok, Zalo, Web...).
+ *     - Tải Ảnh/Video, nhập nội dung xoay vòng {A|B|C} & chọn lịch chạy tự động.
  * ============================================================================
  */
 (function initStage3CommercialPatch() {
     'use strict';
 
-    const STAGE3_VERSION = 'v4.5 Auto-Seeding';
+    const STAGE3_VERSION = 'v4.5.1 Auto-Seeding Link/Media';
     const STAGE3_CFG_KEY = 'FB_AI_STAGE3_COMMERCIAL_CFG_V1';
     const AUTO_SEED_CFG_KEY = 'FB_AI_STAGE45_AUTO_SEED_CFG_V1';
     const ROBOT_BRIDGE_ORIGIN = 'http://127.0.0.1:8765';
@@ -58,6 +56,8 @@
 
     const defaultAutoSeedConfig = {
         linksText: '',
+        attachLinksText: '',
+        attachLinkPrefix: '👉 Xem chi tiết tại đây:',
         commentsText: '',
         postsPerGroup: 2,
         delayMinSec: 20,
@@ -86,385 +86,13 @@
     };
 
     // =========================================================================
-    // 1. LƯU & ĐỌC CẤU HÌNH + HẠN MỨC GÓI CƯỚC
-    // =========================================================================
-    function structuredCloneSafe(obj) {
-        return JSON.parse(JSON.stringify(obj));
-    }
-
-    function loadStage3Config() {
-        try {
-            const raw = localStorage.getItem(STAGE3_CFG_KEY);
-            if (!raw) return structuredCloneSafe(defaultConfig);
-            const parsed = JSON.parse(raw);
-            return {
-                telegram: { ...defaultConfig.telegram, ...(parsed.telegram || {}) },
-                safety: { ...defaultConfig.safety, ...(parsed.safety || {}) },
-                profiles: Array.isArray(parsed.profiles) && parsed.profiles.length
-                    ? parsed.profiles
-                    : structuredCloneSafe(defaultConfig.profiles),
-                activeProfileId: parsed.activeProfileId || (parsed.profiles?.[0]?.id || 'profile_main_1')
-            };
-        } catch (_) {
-            return structuredCloneSafe(defaultConfig);
-        }
-    }
-
-    function saveStage3Config() {
-        try {
-            localStorage.setItem(STAGE3_CFG_KEY, JSON.stringify(stage3Cfg));
-        } catch (_) {}
-    }
-
-    function loadAutoSeedConfig() {
-        try {
-            const raw = localStorage.getItem(AUTO_SEED_CFG_KEY);
-            if (!raw) return structuredCloneSafe(defaultAutoSeedConfig);
-            const parsed = JSON.parse(raw);
-            return {
-                ...structuredCloneSafe(defaultAutoSeedConfig),
-                ...parsed,
-                timeSlots: Array.isArray(parsed.timeSlots) && parsed.timeSlots.length
-                    ? parsed.timeSlots
-                    : structuredCloneSafe(defaultAutoSeedConfig.timeSlots)
-            };
-        } catch (_) {
-            return structuredCloneSafe(defaultAutoSeedConfig);
-        }
-    }
-
-    function saveAutoSeedConfig() {
-        try {
-            localStorage.setItem(AUTO_SEED_CFG_KEY, JSON.stringify(autoSeedCfg));
-        } catch (_) {}
-    }
-
-    function getCurrentPlanName() {
-        try {
-            const raw = localStorage.getItem('FB_AI_STUDIO_SAAS_V4_SESSION');
-            if (!raw) return 'Starter';
-            const s = JSON.parse(raw);
-            if (s.isOwner) return 'Owner';
-            return s.plan || 'Pro';
-        } catch (_) {
-            return 'Pro';
-        }
-    }
-
-    function getMaxProfilesAllowed() {
-        const plan = getCurrentPlanName();
-        return PROFILE_QUOTAS[plan] || 3;
-    }
-
-    function getActiveProfile() {
-        return stage3Cfg.profiles.find(p => p.id === stage3Cfg.activeProfileId) || stage3Cfg.profiles[0];
-    }
-
-    function safeToast(msg, type = 'info') {
-        if (typeof window.showToast === 'function') {
-            window.showToast(msg, type);
-        }
-    }
-
-    function safeLog(msg, type = 'info') {
-        if (typeof window.addLog === 'function') {
-            window.addLog(msg, type);
-        }
-    }
-
-    function escapeHtml(str) {
-        return String(str || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-    }
-
-    function formatMMSS(sec) {
-        const safe = Math.max(0, Math.floor(sec));
-        const m = String(Math.floor(safe / 60)).padStart(2, '0');
-        const s = String(safe % 60).padStart(2, '0');
-        return `${m}:${s}`;
-    }
-
-    // =========================================================================
-    // 2. KẾT NỐI TELEGRAM BOT
-    // =========================================================================
-    async function sendTelegramAlert(messageText, forceEvenIfEmpty = false) {
-        const token = (stage3Cfg.telegram.botToken || '').trim();
-        const chatId = (stage3Cfg.telegram.chatId || '').trim();
-        if (!token || !chatId) {
-            if (forceEvenIfEmpty) {
-                safeToast('Vui lòng nhập đủ Bot Token và Chat ID Telegram trước khi kiểm tra!', 'warning');
-            }
-            return { ok: false, reason: 'Chưa cấu hình Telegram' };
-        }
-
-        const payload = {
-            chat_id: chatId,
-            text: messageText,
-            parse_mode: 'HTML',
-            disable_web_page_preview: true
-        };
-
-        try {
-            const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok && data.ok) return { ok: true };
-            return { ok: false, reason: data.description || `HTTP ${res.status}` };
-        } catch (err) {
-            try {
-                const bridgeRes = await fetch(`${ROBOT_BRIDGE_ORIGIN}/telegram-send`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ botToken: token, chatId, text: messageText })
-                });
-                const bData = await bridgeRes.json().catch(() => ({}));
-                if (bridgeRes.ok && bData.ok) return { ok: true };
-                return { ok: false, reason: bData.reason || err.message };
-            } catch (_) {
-                return { ok: false, reason: err.message };
-            }
-        }
-    }
-
-    async function testTelegramConnection() {
-        readStage3InputsToConfig();
-        const activeProf = getActiveProfile();
-        const nowStr = new Date().toLocaleString('vi-VN');
-        const testMsg = [
-            '🚀 <b>AI FB GROUP STUDIO v4.5 — KẾT NỐI THÀNH CÔNG!</b>',
-            `• Hồ sơ đang chọn: <b>${escapeHtml(activeProf?.name || 'Mặc định')}</b>`,
-            `• Phanh an toàn: <b>${stage3Cfg.safety.safetyBrakeEnabled ? 'ĐANG BẬT ✅' : 'ĐANG TẮT ⚠️'}</b>`,
-            `• Thời gian: <code>${nowStr}</code>`
-        ].join('\n');
-
-        const btn = document.getElementById('s3TestTelegramBtn');
-        const oldTxt = btn ? btn.textContent : '';
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = '⏳ Đang gửi...';
-        }
-        const result = await sendTelegramAlert(testMsg, true);
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = oldTxt;
-        }
-        if (result.ok) {
-            safeToast('✅ Đã gửi tin nhắn thử nghiệm tới Telegram của bạn thành công!', 'success');
-            safeLog('[Telegram Bot] Đã kiểm tra kết nối thành công.', 'success');
-        } else {
-            safeToast(`❌ Gửi Telegram thất bại: ${result.reason}`, 'error');
-        }
-    }
-
-    // =========================================================================
-    // 3. QUẢN LÝ ĐA HỒ SƠ NICK FACEBOOK & PHANH AN TOÀN
-    // =========================================================================
-    async function pushStage3ConfigToAutoPilot(verbose = false) {
-        const activeProf = getActiveProfile();
-        try {
-            const res = await fetch(`${ROBOT_BRIDGE_ORIGIN}/config-stage3`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    activeProfile: activeProf,
-                    safety: stage3Cfg.safety,
-                    telegram: stage3Cfg.telegram
-                })
-            });
-            if (res.ok) {
-                if (verbose) safeToast('🤖 Đã đồng bộ cấu hình Phanh An Toàn & Telegram sang Auto-Pilot Pro!', 'success');
-                return true;
-            }
-        } catch (_) {}
-        if (verbose) safeToast('Chưa thấy Auto-Pilot Pro đang mở (127.0.0.1:8765). Đã lưu cấu hình trên Web!', 'info');
-        return false;
-    }
-
-    async function switchActiveFacebookProfile(profileId, openBrowser = true) {
-        const found = stage3Cfg.profiles.find(p => p.id === profileId);
-        if (!found) return;
-
-        stage3Cfg.activeProfileId = found.id;
-        saveStage3Config();
-
-        const srcInput = document.getElementById('sourceAccountUrlInput');
-        if (srcInput && found.fbUrl) {
-            srcInput.value = found.fbUrl;
-            if (typeof window.saveUserConfigToVault === 'function') {
-                window.saveUserConfigToVault();
-            }
-        }
-
-        renderProfilesManagerUI();
-        updateCampaignProfileBar();
-
-        if (openBrowser) {
-            try {
-                const res = await fetch(`${ROBOT_BRIDGE_ORIGIN}/switch-profile`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        profileId: found.id,
-                        profileName: found.name,
-                        fbUrl: found.fbUrl || 'https://www.facebook.com'
-                    })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (res.ok && data.ok) {
-                    safeToast(`🔄 Auto-Pilot đã chuyển sang hồ sơ sạch: ${found.name}!`, 'success');
-                    safeLog(`[Đa Hồ Sơ] Đã chuyển sang Chrome Profile: ${found.name} (${found.id}).`, 'success');
-                    return;
-                }
-            } catch (_) {}
-            safeToast(`Đã chọn hồ sơ "${found.name}". Hãy mở AI_FB_AutoPilot_Pro.exe để khởi chạy trình duyệt riêng của nick này!`, 'info');
-        }
-    }
-
-    function addNewFacebookProfile() {
-        const maxAllowed = getMaxProfilesAllowed();
-        if (stage3Cfg.profiles.length >= maxAllowed) {
-            safeToast(
-                `🔒 Gói ${getCurrentPlanName()} cho phép tối đa ${maxAllowed} nick Facebook! Hãy nâng cấp lên gói Pro (3 nick) hoặc Agency (Không giới hạn).`,
-                'warning'
-            );
-            return;
-        }
-
-        const nameEl = document.getElementById('s3NewProfileName');
-        const urlEl = document.getElementById('s3NewProfileUrl');
-        const noteEl = document.getElementById('s3NewProfileNote');
-
-        const name = (nameEl?.value || '').trim();
-        const fbUrl = (urlEl?.value || '').trim() || 'https://www.facebook.com';
-        const note = (noteEl?.value || '').trim() || 'Hồ sơ bán hàng độc lập';
-
-        if (!name) {
-            safeToast('Vui lòng nhập tên gợi nhớ cho nick Facebook mới!', 'warning');
-            return;
-        }
-
-        const cleanSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 16) || 'nick';
-        const newProfile = {
-            id: `prof_${cleanSlug}_${Date.now().toString(36).slice(-4)}`,
-            name,
-            fbUrl,
-            note
-        };
-
-        stage3Cfg.profiles.push(newProfile);
-        stage3Cfg.activeProfileId = newProfile.id;
-        saveStage3Config();
-
-        if (nameEl) nameEl.value = '';
-        if (urlEl) urlEl.value = '';
-        if (noteEl) noteEl.value = '';
-
-        renderProfilesManagerUI();
-        updateCampaignProfileBar();
-        safeToast(`✅ Đã thêm hồ sơ mới "${name}" (${stage3Cfg.profiles.length}/${maxAllowed === 999 ? '∞' : maxAllowed})!`, 'success');
-    }
-
-    function deleteFacebookProfile(profileId) {
-        if (stage3Cfg.profiles.length <= 1) {
-            safeToast('Cần giữ lại ít nhất 1 hồ sơ Facebook mặc định!', 'warning');
-            return;
-        }
-        const prof = stage3Cfg.profiles.find(p => p.id === profileId);
-        const proceed = () => {
-            stage3Cfg.profiles = stage3Cfg.profiles.filter(p => p.id !== profileId);
-            if (stage3Cfg.activeProfileId === profileId) {
-                stage3Cfg.activeProfileId = stage3Cfg.profiles[0].id;
-            }
-            saveStage3Config();
-            renderProfilesManagerUI();
-            updateCampaignProfileBar();
-            safeToast(`🗑️ Đã xóa hồ sơ "${prof?.name || profileId}".`, 'info');
-        };
-
-        if (typeof window.openConfirmModal === 'function') {
-            window.openConfirmModal(`Xóa hồ sơ Facebook "${prof?.name}" khỏi danh sách quản lý?`, proceed);
-        } else {
-            proceed();
-        }
-    }
-
-    function startSafetyBrakeMonitor() {
-        if (safetyPollTimer) clearInterval(safetyPollTimer);
-        safetyPollTimer = setInterval(async () => {
-            try {
-                const res = await fetch(`${ROBOT_BRIDGE_ORIGIN}/safety-status`, { method: 'GET' });
-                if (!res.ok) return;
-                const data = await res.json().catch(() => ({}));
-                if (data && data.safetyTripped && data.trippedAt && data.trippedAt !== lastTrippedTimestamp) {
-                    lastTrippedTimestamp = data.trippedAt;
-                    const reason = data.reason || 'Phát hiện cảnh báo bảo mật / Checkpoint trên Facebook!';
-                    showSafetyBrakeAlertBanner(reason);
-
-                    if (typeof window.stopCampaign === 'function') window.stopCampaign();
-                    if (autoSeedRuntime.isRunning) stopAutoSeedScheduler(false);
-
-                    safeToast(`🛑 PHANH AN TOÀN ĐÃ KÍCH HOẠT: ${reason}`, 'error');
-                    safeLog(`[🛑 PHANH AN TOÀN] Đã tự động dừng toàn bộ chiến dịch! Lý do: ${reason}`, 'error');
-                }
-            } catch (_) {}
-        }, SAFETY_POLL_MS);
-    }
-
-    function showSafetyBrakeAlertBanner(reason) {
-        const banner = document.getElementById('s3SafetyAlertBanner');
-        const txt = document.getElementById('s3SafetyAlertText');
-        if (banner && txt) {
-            txt.textContent = reason;
-            banner.classList.remove('hidden');
-        }
-    }
-
-    async function resetSafetyBrakeState() {
-        const banner = document.getElementById('s3SafetyAlertBanner');
-        if (banner) banner.classList.add('hidden');
-        try {
-            await fetch(`${ROBOT_BRIDGE_ORIGIN}/safety-reset`, { method: 'POST' });
-        } catch (_) {}
-        safeToast('✅ Đã gỡ trạng thái Phanh An Toàn. Bạn có thể tiếp tục chạy sau khi kiểm tra nick!', 'success');
-    }
-
-    // =========================================================================
-    // 4. BƠM CẤU HÌNH GIAI ĐOẠN 3 CHO CÁC LỆNH POST / COMMENT GỐC
-    // =========================================================================
-    const nativeFetch = window.fetch.bind(window);
-    window.fetch = async function patchedStage3Fetch(input, init = {}) {
-        try {
-            const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-            if (urlStr.startsWith(ROBOT_BRIDGE_ORIGIN) && init && init.method === 'POST') {
-                const activeProf = getActiveProfile();
-                if (urlStr.includes('/post') && init.body instanceof FormData) {
-                    init.body.set('profile_id', activeProf?.id || 'profile_main_1');
-                    init.body.set('profile_name', activeProf?.name || 'Nick Chính');
-                    init.body.set('safety_config', JSON.stringify(stage3Cfg.safety));
-                    init.body.set('telegram_config', JSON.stringify(stage3Cfg.telegram));
-                } else if (urlStr.includes('/comment') && typeof init.body === 'string') {
-                    const parsedBody = JSON.parse(init.body || '{}');
-                    parsedBody.profile_id = activeProf?.id || 'profile_main_1';
-                    parsedBody.safety_config = stage3Cfg.safety;
-                    parsedBody.telegram_config = stage3Cfg.telegram;
-                    init = { ...init, body: JSON.stringify(parsedBody) };
-                }
-            }
-        } catch (_) {}
-        return nativeFetch(input, init);
-    };
-
-    // =========================================================================
-    // 5. TÍNH NĂNG MỚI (v4.5): MỤC ĐỘC LẬP "💬 SEEDING BÀI NHÓM" KÈM ẢNH/VIDEO & LỊCH
+    // 5. TÍNH NĂNG MỚI (v4.5.1): MỤC ĐỘC LẬP "💬 SEEDING BÀI NHÓM" KÈM LINK + ẢNH/VIDEO & LỊCH
     // =========================================================================
     function readAutoSeedInputsToConfig() {
         const el = (id) => document.getElementById(id);
         if (el('s45SeedLinksInput')) autoSeedCfg.linksText = el('s45SeedLinksInput').value;
+        if (el('s45AttachLinksInput')) autoSeedCfg.attachLinksText = el('s45AttachLinksInput').value;
+        if (el('s45AttachLinkPrefixInput')) autoSeedCfg.attachLinkPrefix = el('s45AttachLinkPrefixInput').value;
         if (el('s45SeedCommentsInput')) autoSeedCfg.commentsText = el('s45SeedCommentsInput').value;
         if (el('s45PostsPerGroupInput')) {
             autoSeedCfg.postsPerGroup = Math.max(1, Math.min(20, parseInt(el('s45PostsPerGroupInput').value, 10) || 2));
@@ -487,6 +115,13 @@
             .split(/\r?\n/)
             .map(line => line.trim())
             .filter(line => /^https?:\/\//i.test(line));
+    }
+
+    function parseAutoSeedAttachLinks() {
+        return (autoSeedCfg.attachLinksText || '')
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(Boolean);
     }
 
     function parseAutoSeedComments() {
@@ -656,14 +291,15 @@
         readAutoSeedInputsToConfig();
 
         const links = parseAutoSeedLinks();
+        const attachLinks = parseAutoSeedAttachLinks();
         const comments = parseAutoSeedComments();
 
         if (!links.length) {
-            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Link Bài Viết Facebook!', 'error');
+            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Link Bài Viết Facebook mục tiêu!', 'error');
             return false;
         }
-        if (!comments.length && !autoSeedRuntime.mediaItems.length) {
-            safeToast('Vui lòng nhập ít nhất 1 nội dung bình luận hoặc đính kèm 1 ảnh/video!', 'error');
+        if (!comments.length && !attachLinks.length && !autoSeedRuntime.mediaItems.length) {
+            safeToast('Vui lòng nhập nội dung bình luận, gắn Link đính kèm hoặc chọn Ảnh/Video!', 'error');
             return false;
         }
 
@@ -673,6 +309,8 @@
         try {
             const fd = new FormData();
             fd.append('links', JSON.stringify(links));
+            fd.append('attach_links', JSON.stringify(attachLinks));
+            fd.append('attach_link_prefix', (autoSeedCfg.attachLinkPrefix || '').trim());
             fd.append('comments', JSON.stringify(comments));
             fd.append('posts_per_group', String(autoSeedCfg.postsPerGroup));
             fd.append('delay_min', String(autoSeedCfg.delayMinSec));
@@ -703,11 +341,11 @@
             if (cycEl) cycEl.textContent = `#${autoSeedRuntime.completedCycles}`;
 
             safeToast(
-                `🚀 Auto-Pilot đã nhận lệnh Seeding (${links.length} link • ${autoSeedRuntime.mediaItems.length} ảnh/video)!`,
+                `🚀 Auto-Pilot đã nhận lệnh Seeding (${links.length} nhóm/bài • ${attachLinks.length} link gắn kèm • ${autoSeedRuntime.mediaItems.length} ảnh/video)!`,
                 'success'
             );
             safeLog(
-                `[Seeding Bài Nhóm - ${triggerLabel}] Đã gửi ${links.length} link (${autoSeedCfg.postsPerGroup} bài/nhóm) + ${autoSeedRuntime.mediaItems.length} media sang Auto-Pilot.`,
+                `[Seeding Bài Nhóm - ${triggerLabel}] Đã gửi ${links.length} link mục tiêu + ${attachLinks.length} link đính kèm + ${autoSeedRuntime.mediaItems.length} media sang Auto-Pilot.`,
                 'success'
             );
             refreshAutoSeedHistory();
@@ -759,14 +397,15 @@
     async function startAutoSeedScheduler() {
         readAutoSeedInputsToConfig();
         const links = parseAutoSeedLinks();
+        const attachLinks = parseAutoSeedAttachLinks();
         const comments = parseAutoSeedComments();
 
         if (!links.length) {
-            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Bài Viết trước khi chạy!', 'error');
+            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Bài Viết mục tiêu trước khi chạy!', 'error');
             return;
         }
-        if (!comments.length && !autoSeedRuntime.mediaItems.length) {
-            safeToast('Vui lòng nhập nội dung bình luận hoặc chọn ảnh/video đính kèm!', 'error');
+        if (!comments.length && !attachLinks.length && !autoSeedRuntime.mediaItems.length) {
+            safeToast('Vui lòng nhập nội dung bình luận, gắn Link đính kèm hoặc chọn Ảnh/Video!', 'error');
             return;
         }
         if (autoSeedCfg.scheduleMode === 'slots' && !autoSeedCfg.timeSlots.length) {
@@ -1133,35 +772,56 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                     <!-- CỘT TRÁI: NHẬP LINK, ẢNH/VIDEO, NỘI DUNG & LỊCH -->
                     <div class="lg:col-span-7 space-y-5">
-                        <!-- Khối 1: Link mục tiêu & Nội dung -->
+                        <!-- Khối 1: Link mục tiêu, Link gắn kèm, Nội dung & Media -->
                         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                             <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                                <h4 class="text-xs font-extrabold uppercase tracking-wider text-blue-700">1. Gắn Link Nhóm / Bài Viết & Nội Dung Bình Luận</h4>
+                                <h4 class="text-xs font-extrabold uppercase tracking-wider text-blue-700">1. Gắn Link Nhóm, Link Đính Kèm, Ảnh & Video</h4>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700">Hỗ trợ xoay vòng {A|B|C}</span>
                             </div>
 
                             <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Danh sách Link Nhóm hoặc Link Bài Viết cụ thể (Mỗi dòng 1 link) <span class="text-rose-500">*</span></label>
+                                <div class="flex items-center justify-between mb-1.5 gap-2">
+                                    <label class="text-xs font-semibold text-slate-700">A. Danh sách Link Nhóm hoặc Link Bài Viết cần vào Seeding (Mỗi dòng 1 link) <span class="text-rose-500">*</span></label>
+                                    <button type="button" id="s45ImportGroupsBtn" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[10px] font-bold shrink-0 transition">
+                                        📥 Lấy link từ Chiến Dịch
+                                    </button>
+                                </div>
                                 <textarea id="s45SeedLinksInput" rows="3" placeholder="https://www.facebook.com/groups/ten_nhom_1&#10;https://www.facebook.com/groups/ten_nhom_2/posts/123456789"
                                     class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
-                                <p class="text-[11px] text-slate-400 mt-1">💡 Dán Link Nhóm -> Tool tự quét bài mới nhất trong nhóm để bình luận. Dán Link Bài -> Tool vào thẳng bài đó.</p>
+                                <p class="text-[11px] text-slate-400 mt-1">💡 Dán Link Nhóm → Tool tự quét các bài mới nhất trong nhóm để bình luận. Dán Link Bài → Tool vào thẳng bài đó.</p>
+                            </div>
+
+                            <!-- Ô RIÊNG GẮN LINK SẢN PHẨM / AFFILIATE / ZALO VÀO BÌNH LUẬN -->
+                            <div class="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                                <div class="flex items-center justify-between gap-2">
+                                    <label class="text-xs font-extrabold text-emerald-900">B. 🔗 Gắn Link Đính Kèm Vào Bình Luận (Shopee, TikTok, Zalo, Web, Bài bán hàng)</label>
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">Tự xoay vòng</span>
+                                </div>
+                                <textarea id="s45AttachLinksInput" rows="2" placeholder="https://shopee.vn/san-pham-cua-ban&#10;https://zalo.me/0912345678"
+                                    class="w-full px-3.5 py-2 text-sm font-mono bg-white border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <label class="text-[11px] font-semibold text-emerald-900 shrink-0">Câu dẫn trước link:</label>
+                                    <input type="text" id="s45AttachLinkPrefixInput" placeholder="vd: 👉 Xem chi tiết tại đây:"
+                                        class="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                </div>
+                                <p class="text-[11px] text-emerald-800/80">Mỗi dòng 1 link — Tool sẽ tự động chèn kèm link này vào cuối mỗi bình luận seeding (có thể để trống chữ bên dưới nếu chỉ muốn thả Link + Ảnh/Video).</p>
                             </div>
 
                             <div>
                                 <div class="flex items-center justify-between mb-1.5">
-                                    <label class="text-xs font-semibold text-slate-700">Nội dung bình luận Seeding (Mỗi dòng là 1 mẫu để xoay vòng chống spam)</label>
+                                    <label class="text-xs font-semibold text-slate-700">C. Nội dung bình luận Seeding (Mỗi dòng 1 mẫu xoay vòng — tùy chọn)</label>
                                     <button type="button" id="s45AiGenSeedBtn" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition">
                                         ✨ AI Viết 5 Mẫu
                                     </button>
                                 </div>
-                                <textarea id="s45SeedCommentsInput" rows="4" placeholder="{Chào cả nhà|Xin chào mọi người}, bên mình đang có mẫu mới cực xinh, ai cần nhắn mình gửi ảnh thật nhé!&#10;Nhìn ưng quá, ai cần tư vấn thêm cứ nhắn mình hỗ trợ nhanh nha!"
+                                <textarea id="s45SeedCommentsInput" rows="3" placeholder="{Chào cả nhà|Xin chào mọi người}, bên mình đang có mẫu mới cực xinh, ai cần xem mẫu bấm link dưới nhé!&#10;Nhìn ưng quá, ai cần tư vấn thêm cứ nhắn mình hỗ trợ nhanh nha!"
                                     class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
                             </div>
 
                             <!-- Đính kèm Ảnh / Video -->
                             <div class="space-y-2 pt-1">
                                 <div class="flex items-center justify-between">
-                                    <label class="text-xs font-semibold text-slate-700">Đính kèm Ảnh / Video vào bình luận (Tùy chọn, tối đa 6 tệp)</label>
+                                    <label class="text-xs font-semibold text-slate-700">D. Đính kèm Ảnh / Video vào bình luận (Tùy chọn, tối đa 6 tệp)</label>
                                     <div class="flex items-center gap-2">
                                         <span id="s45MediaBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">0/6 tệp</span>
                                         <button type="button" id="s45ClearMediaBtn" class="hidden text-[11px] font-bold text-rose-600 hover:underline">Xóa hết</button>
@@ -1292,6 +952,8 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
 
             // Khôi phục dữ liệu đã lưu vào giao diện
             document.getElementById('s45SeedLinksInput').value = autoSeedCfg.linksText || '';
+            document.getElementById('s45AttachLinksInput').value = autoSeedCfg.attachLinksText || '';
+            document.getElementById('s45AttachLinkPrefixInput').value = autoSeedCfg.attachLinkPrefix !== undefined ? autoSeedCfg.attachLinkPrefix : '👉 Xem chi tiết tại đây:';
             document.getElementById('s45SeedCommentsInput').value = autoSeedCfg.commentsText || '';
             document.getElementById('s45PostsPerGroupInput').value = autoSeedCfg.postsPerGroup;
             document.getElementById('s45DelayMinInput').value = autoSeedCfg.delayMinSec;
@@ -1300,13 +962,27 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
             document.getElementById('s45IntervalMinInput').value = autoSeedCfg.intervalMinutes;
 
             // Gắn sự kiện lưu tự động khi người dùng nhập
-            ['s45SeedLinksInput', 's45SeedCommentsInput', 's45PostsPerGroupInput', 's45DelayMinInput', 's45DelayMaxInput', 's45IntervalMinInput'].forEach(id => {
+            ['s45SeedLinksInput', 's45AttachLinksInput', 's45AttachLinkPrefixInput', 's45SeedCommentsInput', 's45PostsPerGroupInput', 's45DelayMinInput', 's45DelayMaxInput', 's45IntervalMinInput'].forEach(id => {
                 document.getElementById(id).addEventListener('input', () => {
                     readAutoSeedInputsToConfig();
                     updateAutoSeedCountdownDisplay();
                 });
             });
             document.getElementById('s45SkipCommentedToggle').addEventListener('change', readAutoSeedInputsToConfig);
+
+            document.getElementById('s45ImportGroupsBtn').onclick = () => {
+                const mainGroups = (document.getElementById('groupUrlsInput')?.value || '').trim();
+                if (!mainGroups) {
+                    safeToast('Mục Chiến Dịch Tự Động hiện chưa có link nhóm nào để lấy sang!', 'warning');
+                    return;
+                }
+                const targetTa = document.getElementById('s45SeedLinksInput');
+                if (targetTa) {
+                    targetTa.value = mainGroups;
+                    readAutoSeedInputsToConfig();
+                    safeToast('✅ Đã nạp danh sách link nhóm từ mục Chiến Dịch sang!', 'success');
+                }
+            };
 
             document.getElementById('s45MediaFileInput').addEventListener('change', handleAutoSeedMediaUpload);
             document.getElementById('s45ClearMediaBtn').onclick = clearAllAutoSeedMedia;
@@ -1370,6 +1046,9 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
                     </div>
                     <div class="flex items-center gap-2 text-[11px] text-slate-300">
                         <span id="s3TopPacingPill" class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700">🛡️ Phanh an toàn: Bật</span>
+                        <button type="button" onclick="window.switchSaaSView && window.switchSaaSView('auto-seeding')" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 font-bold transition">
+                            💬 Seeding Bài Nhóm
+                        </button>
                         <button type="button" onclick="window.switchSaaSView && window.switchSaaSView('settings')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40 font-bold transition">
                             ⚙️ Telegram & Đa Nick
                         </button>
