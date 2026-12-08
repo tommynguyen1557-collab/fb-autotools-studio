@@ -1,24 +1,30 @@
 /**
  * ============================================================================
  * [DÁN LÊN GITHUB] — TỆP: patch_v4_3.js (nằm cùng thư mục với saas_pro_v4.html)
- * AI FB GROUP STUDIO — BẢN VÁ ĐẦY ĐỦ v4.5.2 (ĐA NICK + TELEGRAM + AUTO SEEDING LINK/ẢNH/VIDEO)
+ * AI FB GROUP STUDIO — BẢN VÁ ĐẦY ĐỦ v4.6 (ĐA NICK + AUTO SEEDING + TRUNG TÂM TẢI APP PC/MOBILE)
  * ----------------------------------------------------------------------------
  * Tính năng trọn bộ:
  *  1. Quản lý Đa Hồ Sơ Tài Khoản Facebook (Multi-Profile Chrome Manager).
  *  2. Tích hợp Telegram Bot Báo Cáo & Phanh An Toàn chống Checkpoint.
- *  3. Mục độc lập "💬 Seeding Bài Nhóm" trên thanh menu trái & thanh công cụ đầu trang:
- *     - Mục A: Dán Link Nhóm (hoặc Link Bài Viết cụ thể).
- *     - Mục B: Ô riêng "🔗 Gắn Link Đính Kèm Vào Bình Luận" (Shopee, TikTok, Zalo, Web...).
- *     - Mục C: Nội dung bình luận xoay vòng {A|B|C} + AI viết 5 mẫu.
- *     - Mục D: Tải Ảnh/Video đính kèm bình luận & chọn lịch chạy tự động theo phút/giờ cố định.
+ *  3. Mục độc lập "💬 Seeding Bài Nhóm" (Gắn Link đính kèm + Ảnh/Video + Lịch giờ).
+ *  4. MỚI (v4.6): Trung Tâm Tải App Đa Nền Tảng (Windows .EXE + Android + iPhone PWA + Mã QR).
  * ============================================================================
  */
 (function initStage3CommercialPatch() {
     'use strict';
 
-    const STAGE3_VERSION = 'v4.5.2 Auto-Seeding Link/Media';
+    // =========================================================================
+    // 🔗 DÁN LINK GOOGLE DRIVE TẢI FILE "AI_FB_AutoPilot_Pro.zip/.exe" VÀO ĐÂY
+    // (Sau khi dán vào giữa 2 dấu nháy đơn, mọi khách hàng bấm Tải Windows sẽ tải được ngay!)
+    // Ví dụ: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing'
+    // =========================================================================
+    const DEFAULT_WINDOWS_DOWNLOAD_URL = '';
+    const PUBLIC_WEB_APP_URL = 'https://tommynguyen1557-collab.github.io/fb-autotools-studio/saas_pro_v4.html';
+
+    const STAGE3_VERSION = 'v4.6 Download Center';
     const STAGE3_CFG_KEY = 'FB_AI_STAGE3_COMMERCIAL_CFG_V1';
     const AUTO_SEED_CFG_KEY = 'FB_AI_STAGE45_AUTO_SEED_CFG_V1';
+    const DOWNLOAD_CFG_KEY = 'FB_AI_STAGE46_DOWNLOAD_CFG_V1';
     const ROBOT_BRIDGE_ORIGIN = 'http://127.0.0.1:8765';
     const SAFETY_POLL_MS = 10000;
 
@@ -73,912 +79,715 @@
     };
 
     // =========================================================================
-    // 1. CÁC HÀM TIỆN ÍCH & QUẢN LÝ LƯU TRỮ CẤU HÌNH (KHÔNG ĐƯỢC THIẾU)
+    // 5B. TRUNG TÂM TẢI XUỐNG ĐA NỀN TẢNG (WINDOWS .EXE + ANDROID + IOS PWA)
     // =========================================================================
-    function cloneDefaultStage3Config() {
-        return {
-            telegram: { ...defaultConfig.telegram },
-            safety: { ...defaultConfig.safety },
-            profiles: defaultConfig.profiles.map(p => ({ ...p })),
-            activeProfileId: defaultConfig.activeProfileId
-        };
-    }
+    let deferredPwaPrompt = null;
+    let activeDownloadGuideTab = 'windows';
 
-    function loadStage3Config() {
-        const base = cloneDefaultStage3Config();
+    const defaultDownloadCfg = {
+        windowsUrl: DEFAULT_WINDOWS_DOWNLOAD_URL,
+        versionLabel: 'v4.6 All-in-One',
+        fileSizeLabel: '~52 MB • Windows 10/11 (64-bit)',
+        releaseNote: 'Bản Full tự động 100%: Mở 1-Click không màn hình đen, hỗ trợ Seeding kèm Link/Ảnh/Video & qua 2FA mượt mà.'
+    };
+
+    function loadDownloadConfig() {
+        const base = { ...defaultDownloadCfg };
         try {
-            const raw = localStorage.getItem(STAGE3_CFG_KEY);
-            if (!raw) return base;
-            const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== 'object') return base;
-
-            const mergedProfiles = Array.isArray(parsed.profiles) && parsed.profiles.length
-                ? parsed.profiles
-                : base.profiles;
-
-            const activeId = mergedProfiles.some(p => p.id === parsed.activeProfileId)
-                ? parsed.activeProfileId
-                : mergedProfiles[0].id;
-
-            return {
-                telegram: { ...base.telegram, ...(parsed.telegram || {}) },
-                safety: { ...base.safety, ...(parsed.safety || {}) },
-                profiles: mergedProfiles,
-                activeProfileId: activeId
-            };
-        } catch (_) {
-            return base;
-        }
-    }
-
-    function saveStage3Config() {
-        try {
-            localStorage.setItem(STAGE3_CFG_KEY, JSON.stringify(stage3Cfg));
-        } catch (_) {}
-    }
-
-    function loadAutoSeedConfig() {
-        const base = {
-            ...defaultAutoSeedConfig,
-            timeSlots: [...defaultAutoSeedConfig.timeSlots]
-        };
-        try {
-            const raw = localStorage.getItem(AUTO_SEED_CFG_KEY);
+            const raw = localStorage.getItem(DOWNLOAD_CFG_KEY);
             if (!raw) return base;
             const parsed = JSON.parse(raw);
             if (!parsed || typeof parsed !== 'object') return base;
             return {
                 ...base,
                 ...parsed,
-                timeSlots: Array.isArray(parsed.timeSlots) ? parsed.timeSlots : base.timeSlots
+                // Ưu tiên link đã cấu hình cố định trong file nếu trên máy khách chưa có link riêng
+                windowsUrl: (parsed.windowsUrl || '').trim() || DEFAULT_WINDOWS_DOWNLOAD_URL
             };
         } catch (_) {
             return base;
         }
     }
 
-    function saveAutoSeedConfig() {
+    function saveDownloadConfig(cfg) {
         try {
-            localStorage.setItem(AUTO_SEED_CFG_KEY, JSON.stringify(autoSeedCfg));
+            localStorage.setItem(DOWNLOAD_CFG_KEY, JSON.stringify(cfg));
         } catch (_) {}
     }
 
-    function safeToast(message, type = 'info') {
-        if (typeof window.showToast === 'function') {
-            window.showToast(message, type);
-        } else {
-            console.log(`[Toast:${type}] ${message}`);
-        }
-    }
+    let downloadCfg = loadDownloadConfig();
 
-    function safeLog(message, level = 'info') {
-        if (typeof window.addLog === 'function') {
-            window.addLog(message, level);
-        } else {
-            console.log(`[Log:${level}] ${message}`);
-        }
-    }
-
-    function escapeHtml(str) {
-        return String(str || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
-    function formatMMSS(totalSeconds) {
-        const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-        const mm = String(Math.floor(safe / 60)).padStart(2, '0');
-        const ss = String(safe % 60).padStart(2, '0');
-        return `${mm}:${ss}`;
-    }
-
-    function getCurrentPlanName() {
+    function isOwnerLoggedIn() {
         try {
             const raw = localStorage.getItem('FB_AI_STUDIO_SAAS_V4_SESSION');
-            if (!raw) return 'Pro';
+            if (!raw) return false;
             const s = JSON.parse(raw);
-            if (s && s.isOwner) return 'Owner';
-            return (s && s.plan) ? s.plan : 'Pro';
+            return Boolean(s && s.isOwner);
         } catch (_) {
-            return 'Pro';
-        }
-    }
-
-    function getMaxProfilesAllowed() {
-        const plan = getCurrentPlanName();
-        return PROFILE_QUOTAS[plan] || PROFILE_QUOTAS.Pro;
-    }
-
-    function getActiveProfile() {
-        return stage3Cfg.profiles.find(p => p.id === stage3Cfg.activeProfileId) || stage3Cfg.profiles[0];
-    }
-
-    let stage3Cfg = loadStage3Config();
-    let autoSeedCfg = loadAutoSeedConfig();
-    let safetyPollTimer = null;
-    let lastTrippedTimestamp = 0;
-
-    // Trạng thái chạy lịch Seeding Bài Nhóm
-    const autoSeedRuntime = {
-        isRunning: false,
-        isDispatching: false,
-        secondsRemaining: 0,
-        completedCycles: 0,
-        lastTriggeredSlotKey: '',
-        schedulerTimer: null,
-        historyPollTimer: null,
-        mediaItems: [] // [{ file, name, isVideo, sizeMB, previewUrl }]
-    };
-
-    // =========================================================================
-    // 2. KẾT NỐI AUTO-PILOT, ĐỒNG BỘ CẤU HÌNH & TELEGRAM BOT
-    // =========================================================================
-    async function pushStage3ConfigToAutoPilot(verbose = false) {
-        try {
-            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/config-stage3`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    safety: stage3Cfg.safety,
-                    telegram: stage3Cfg.telegram,
-                    activeProfile: getActiveProfile()
-                })
-            });
-            if (res.ok && verbose) {
-                safeToast('💾 Đã lưu & đồng bộ cấu hình Đa Nick / Phanh An Toàn sang Auto-Pilot!', 'success');
-            }
-            return res.ok;
-        } catch (err) {
-            if (verbose) {
-                safeToast('Đã lưu cấu hình trên Web (Auto-Pilot sẽ tự đồng bộ khi mở lên).', 'info');
-            }
             return false;
         }
     }
 
-    async function testTelegramConnection() {
-        readStage3InputsToConfig();
-        const { botToken, chatId } = stage3Cfg.telegram;
-        if (!botToken || !chatId) {
-            safeToast('Vui lòng nhập đầy đủ Bot Token và Chat ID trước khi bấm Test!', 'warning');
-            return;
+    function detectUserPlatform() {
+        const ua = (navigator.userAgent || '').toLowerCase();
+        if (/iphone|ipad|ipod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+            return { os: 'ios', label: 'iPhone / iPad (iOS)', icon: '🍎', isMobile: true };
         }
+        if (/android/.test(ua)) {
+            return { os: 'android', label: 'Điện thoại Android', icon: '🤖', isMobile: true };
+        }
+        if (/windows|win32|win64/.test(ua)) {
+            return { os: 'windows', label: 'Máy tính Windows', icon: '💻', isMobile: false };
+        }
+        if (/macintosh|mac os/.test(ua)) {
+            return { os: 'mac', label: 'Máy tính macOS', icon: '🖥️', isMobile: false };
+        }
+        return { os: 'windows', label: 'Thiết bị của bạn', icon: '✨', isMobile: false };
+    }
 
-        const testMsg = `✅ <b>KẾT NỐI TELEGRAM THÀNH CÔNG!</b>\n• Phần mềm: <b>AI FB Group Studio Pro</b>\n• Hồ sơ đang chọn: <b>${getActiveProfile()?.name || 'Nick Chính'}</b>`;
-
+    function getPublicShareUrl() {
         try {
-            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/telegram-send`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ botToken, chatId, text: testMsg })
-            });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok && data.ok) {
-                safeToast('📩 Đã gửi tin nhắn Test về Telegram thành công!', 'success');
-                return;
+            const href = window.location.href || '';
+            if (/^https?:\/\/(127\.0\.0\.1|localhost)/i.test(href) || href.startsWith('file:')) {
+                return PUBLIC_WEB_APP_URL;
             }
-            throw new Error(data.reason || 'Lỗi gửi qua Auto-Pilot');
+            return href.split('#')[0];
         } catch (_) {
-            // Dự phòng gửi trực tiếp lên Telegram API nếu chưa chạy Auto-Pilot
-            try {
-                const directRes = await nativeFetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ chat_id: chatId, text: testMsg, parse_mode: 'HTML' })
-                });
-                const directData = await directRes.json().catch(() => ({}));
-                if (directRes.ok && directData.ok) {
-                    safeToast('📩 Đã gửi tin nhắn Test về Telegram thành công!', 'success');
-                } else {
-                    safeToast('❌ Telegram báo lỗi: ' + (directData.description || 'Kiểm tra lại Token & Chat ID!'), 'error');
-                }
-            } catch (err2) {
-                safeToast('❌ Không gửi được tin nhắn Telegram: ' + err2.message, 'error');
-            }
+            return PUBLIC_WEB_APP_URL;
         }
     }
 
-    // Tự động gắn thêm profile_id, safety_config, telegram_config vào mọi lệnh /post & /comment của bản chính
-    function installBridgeFetchInterceptor() {
-        if (window.__s3FetchIntercepted) return;
-        window.__s3FetchIntercepted = true;
-
-        window.fetch = function patchedStage3Fetch(input, init) {
-            try {
-                const urlStr = typeof input === 'string' ? input : (input && input.url) || '';
-                const isBridgePost = urlStr.startsWith(`${ROBOT_BRIDGE_ORIGIN}/post`) && !urlStr.includes('post-statuses');
-                const isBridgeComment = urlStr.startsWith(`${ROBOT_BRIDGE_ORIGIN}/comment`);
-
-                if ((isBridgePost || isBridgeComment) && init && init.method && init.method.toUpperCase() === 'POST') {
-                    const activeProf = getActiveProfile();
-                    if (init.body instanceof FormData) {
-                        if (!init.body.has('profile_id')) init.body.append('profile_id', activeProf?.id || 'profile_main_1');
-                        init.body.set('safety_config', JSON.stringify(stage3Cfg.safety));
-                        init.body.set('telegram_config', JSON.stringify(stage3Cfg.telegram));
-                    } else if (typeof init.body === 'string') {
-                        try {
-                            const parsed = JSON.parse(init.body);
-                            parsed.profile_id = parsed.profile_id || activeProf?.id || 'profile_main_1';
-                            parsed.safety_config = stage3Cfg.safety;
-                            parsed.telegram_config = stage3Cfg.telegram;
-                            init = { ...init, body: JSON.stringify(parsed) };
-                        } catch (_) {}
-                    }
-                }
-            } catch (_) {}
-            return nativeFetch(input, init);
-        };
+    function normalizeDownloadLink(rawUrl) {
+        const clean = (rawUrl || '').trim();
+        if (!clean) return '';
+        // Tự động chuyển link chia sẻ Google Drive sang đường dẫn tải trực tiếp tiện lợi
+        const gdriveMatch = clean.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+        if (gdriveMatch && gdriveMatch[1]) {
+            return `https://drive.google.com/uc?export=download&id=${gdriveMatch[1]}`;
+        }
+        return clean;
     }
 
-    // =========================================================================
-    // 3. QUẢN LÝ ĐA HỒ SƠ NICK FACEBOOK (MULTI-PROFILE MANAGER)
-    // =========================================================================
-    function addNewFacebookProfile() {
-        const maxAllowed = getMaxProfilesAllowed();
-        if (stage3Cfg.profiles.length >= maxAllowed) {
-            safeToast(`⚠️ Gói ${getCurrentPlanName()} cho phép tối đa ${maxAllowed} nick Facebook! Nâng cấp gói để thêm không giới hạn.`, 'warning');
+    function copyTextFallback(text, okMsg) {
+        if (typeof window.copyRawText === 'function') {
+            window.copyRawText(text, okMsg);
             return;
         }
-
-        const nameEl = document.getElementById('s3NewProfileName');
-        const urlEl = document.getElementById('s3NewProfileUrl');
-        const noteEl = document.getElementById('s3NewProfileNote');
-        const name = (nameEl?.value || '').trim();
-        if (!name) {
-            safeToast('Vui lòng nhập Tên nick Facebook muốn thêm!', 'warning');
-            return;
-        }
-
-        const newId = 'profile_' + Date.now().toString(36);
-        stage3Cfg.profiles.push({
-            id: newId,
-            name,
-            fbUrl: (urlEl?.value || '').trim() || 'https://www.facebook.com',
-            note: (noteEl?.value || '').trim() || 'Hồ sơ Chrome riêng biệt'
-        });
-
-        saveStage3Config();
-        if (nameEl) nameEl.value = '';
-        if (urlEl) urlEl.value = '';
-        if (noteEl) noteEl.value = '';
-
-        renderProfilesManagerUI();
-        updateCampaignProfileBar();
-        safeToast(`✅ Đã thêm hồ sơ "${name}"! Bấm "Chuyển Nick" để mở trình duyệt Chrome riêng cho nick này.`, 'success');
-    }
-
-    function deleteFacebookProfile(profileId) {
-        if (stage3Cfg.profiles.length <= 1) {
-            safeToast('Phải giữ lại ít nhất 1 hồ sơ nick Facebook mặc định!', 'warning');
-            return;
-        }
-        const doDelete = () => {
-            stage3Cfg.profiles = stage3Cfg.profiles.filter(p => p.id !== profileId);
-            if (stage3Cfg.activeProfileId === profileId) {
-                stage3Cfg.activeProfileId = stage3Cfg.profiles[0].id;
-            }
-            saveStage3Config();
-            renderProfilesManagerUI();
-            updateCampaignProfileBar();
-            pushStage3ConfigToAutoPilot(false);
-            safeToast('🗑️ Đã xóa hồ sơ nick khỏi danh sách.', 'info');
-        };
-
-        if (typeof window.openConfirmModal === 'function') {
-            window.openConfirmModal('Xóa hồ sơ nick Facebook này khỏi danh sách?', doDelete);
-        } else {
-            doDelete();
-        }
-    }
-
-    async function switchActiveFacebookProfile(profileId, launchChrome = false) {
-        const target = stage3Cfg.profiles.find(p => p.id === profileId);
-        if (!target) return;
-
-        stage3Cfg.activeProfileId = target.id;
-        saveStage3Config();
-        renderProfilesManagerUI();
-        updateCampaignProfileBar();
-        await pushStage3ConfigToAutoPilot(false);
-
-        if (launchChrome) {
-            try {
-                const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/switch-profile`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        profileId: target.id,
-                        profileName: target.name,
-                        fbUrl: target.fbUrl || 'https://www.facebook.com'
-                    })
-                });
-                if (res.ok) {
-                    safeToast(`🚀 Đang mở Chrome sạch cho "${target.name}"...`, 'success');
-                    safeLog(`[Đa Nick] Đã gửi lệnh mở hồ sơ Chrome: ${target.name} (${target.id})`, 'info');
-                } else {
-                    safeToast('Không mở được Chrome nick này. Hãy kiểm tra phần mềm Auto-Pilot đang chạy!', 'warning');
-                }
-            } catch (_) {
-                safeToast('Chưa kết nối được với Auto-Pilot trên máy tính!', 'warning');
-            }
-        } else {
-            safeToast(`Đã chọn hồ sơ đang chạy: ${target.name}`, 'info');
-        }
-    }
-
-    // =========================================================================
-    // 4. PHANH AN TOÀN TỰ ĐỘNG (SAFETY BRAKE MONITOR)
-    // =========================================================================
-    function startSafetyBrakeMonitor() {
-        if (safetyPollTimer) clearInterval(safetyPollTimer);
-        safetyPollTimer = setInterval(async () => {
-            try {
-                const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/safety-status`, { method: 'GET' });
-                if (!res.ok) return;
-                const data = await res.json().catch(() => ({}));
-                const banner = document.getElementById('s3SafetyAlertBanner');
-                const txt = document.getElementById('s3SafetyAlertText');
-
-                if (data && data.safetyTripped) {
-                    if (banner) banner.classList.remove('hidden');
-                    if (txt) txt.textContent = data.reason || 'Phát hiện cảnh báo bảo mật từ Facebook — đã dừng khẩn cấp!';
-                    if (data.trippedAt && data.trippedAt !== lastTrippedTimestamp) {
-                        lastTrippedTimestamp = data.trippedAt;
-                        if (typeof window.stopCampaign === 'function') {
-                            try { window.stopCampaign(); } catch (_) {}
-                        }
-                        if (autoSeedRuntime.isRunning) {
-                            stopAutoSeedScheduler(false);
-                        }
-                        safeToast('🛑 PHANH AN TOÀN ĐÃ DỪNG KHẨN CẤP ĐỂ BẢO VỆ NICK FACEBOOK!', 'error');
-                    }
-                } else if (banner) {
-                    banner.classList.add('hidden');
-                }
-            } catch (_) {}
-        }, SAFETY_POLL_MS);
-    }
-
-    async function resetSafetyBrakeState() {
         try {
-            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/safety-reset`, { method: 'POST' });
-            if (res.ok) {
-                const banner = document.getElementById('s3SafetyAlertBanner');
-                if (banner) banner.classList.add('hidden');
-                safeToast('✅ Đã gỡ Phanh An Toàn! Bạn có thể tiếp tục chạy chiến dịch.', 'success');
-            }
-        } catch (err) {
-            safeToast('Không kết nối được Auto-Pilot để gỡ phanh: ' + err.message, 'error');
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            safeToast(okMsg || 'Đã sao chép!', 'success');
+        } catch (_) {
+            safeToast('Không thể sao chép tự động, vui lòng bôi đen và nhấn Ctrl + C!', 'warning');
         }
     }
 
-    // =========================================================================
-    // 5. MỤC ĐỘC LẬP "💬 SEEDING BÀI NHÓM" KÈM LINK + ẢNH/VIDEO & LỊCH TỰ ĐỘNG
-    // =========================================================================
-    function readAutoSeedInputsToConfig() {
-        const el = (id) => document.getElementById(id);
-        if (el('s45SeedLinksInput')) autoSeedCfg.linksText = el('s45SeedLinksInput').value;
-        if (el('s45AttachLinksInput')) autoSeedCfg.attachLinksText = el('s45AttachLinksInput').value;
-        if (el('s45AttachLinkPrefixInput')) autoSeedCfg.attachLinkPrefix = el('s45AttachLinkPrefixInput').value;
-        if (el('s45SeedCommentsInput')) autoSeedCfg.commentsText = el('s45SeedCommentsInput').value;
-        if (el('s45PostsPerGroupInput')) {
-            autoSeedCfg.postsPerGroup = Math.max(1, Math.min(20, parseInt(el('s45PostsPerGroupInput').value, 10) || 2));
-        }
-        if (el('s45DelayMinInput')) {
-            autoSeedCfg.delayMinSec = Math.max(8, Math.min(600, parseInt(el('s45DelayMinInput').value, 10) || 20));
-        }
-        if (el('s45DelayMaxInput')) {
-            autoSeedCfg.delayMaxSec = Math.max(autoSeedCfg.delayMinSec + 5, Math.min(900, parseInt(el('s45DelayMaxInput').value, 10) || 45));
-        }
-        if (el('s45SkipCommentedToggle')) autoSeedCfg.skipCommented = el('s45SkipCommentedToggle').checked;
-        if (el('s45IntervalMinInput')) {
-            autoSeedCfg.intervalMinutes = Math.max(1, Math.min(1440, parseInt(el('s45IntervalMinInput').value, 10) || 15));
-        }
-        saveAutoSeedConfig();
-    }
+    function initMobilePWASupport() {
+        try {
+            const head = document.head;
+            if (!head || document.getElementById('s46PwaManifestLink')) return;
 
-    function parseAutoSeedLinks() {
-        return (autoSeedCfg.linksText || '')
-            .split(/\r?\n/)
-            .map(line => line.trim())
-            .filter(line => /^https?:\/\//i.test(line));
-    }
+            const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#7c3aed"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="url(#g)"/><text x="50%" y="56%" text-anchor="middle" dominant-baseline="middle" font-size="270">🚀</text></svg>`;
+            const iconDataUrl = 'data:image/svg+xml,' + encodeURIComponent(iconSvg);
 
-    function parseAutoSeedAttachLinks() {
-        return (autoSeedCfg.attachLinksText || '')
-            .split(/\r?\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-    }
-
-    function parseAutoSeedComments() {
-        const raw = (autoSeedCfg.commentsText || '').trim();
-        if (!raw) return [];
-        if (raw.includes('\n---')) {
-            return raw.split(/\r?\n---+\r?\n?/).map(s => s.trim()).filter(Boolean);
-        }
-        return raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    }
-
-    function handleAutoSeedMediaUpload(event) {
-        const files = Array.from(event.target.files || []);
-        if (!files.length) return;
-
-        const maxFiles = 6;
-        const remaining = maxFiles - autoSeedRuntime.mediaItems.length;
-        if (remaining <= 0) {
-            safeToast(`Đã đạt tối đa ${maxFiles} tệp ảnh/video! Hãy xóa bớt nếu muốn đổi tệp khác.`, 'warning');
-            event.target.value = '';
-            return;
-        }
-
-        files.slice(0, remaining).forEach(file => {
-            const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv)$/i.test(file.name);
-            const isImage = file.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/i.test(file.name);
-            if (!isVideo && !isImage) return;
-            if (isVideo && file.size > 200 * 1024 * 1024) {
-                safeToast(`Video "${file.name}" vượt quá 200MB! Hãy chọn video ngắn nhẹ hơn để bình luận nhanh.`, 'warning');
-                return;
-            }
-            autoSeedRuntime.mediaItems.push({
-                file,
-                name: file.name,
-                isVideo,
-                sizeMB: (file.size / (1024 * 1024)).toFixed(1),
-                previewUrl: URL.createObjectURL(file)
+            const metas = [
+                ['apple-mobile-web-app-capable', 'yes'],
+                ['apple-mobile-web-app-status-bar-style', 'black-translucent'],
+                ['apple-mobile-web-app-title', 'AI FB Studio'],
+                ['mobile-web-app-capable', 'yes'],
+                ['theme-color', '#0f172a']
+            ];
+            metas.forEach(([name, content]) => {
+                if (!document.querySelector(`meta[name="${name}"]`)) {
+                    const m = document.createElement('meta');
+                    m.name = name;
+                    m.content = content;
+                    head.appendChild(m);
+                }
             });
-        });
 
-        renderAutoSeedMediaGrid();
-        event.target.value = '';
-    }
+            const appleIcon = document.createElement('link');
+            appleIcon.rel = 'apple-touch-icon';
+            appleIcon.href = iconDataUrl;
+            head.appendChild(appleIcon);
 
-    function clearAllAutoSeedMedia() {
-        autoSeedRuntime.mediaItems.forEach(item => {
-            try { URL.revokeObjectURL(item.previewUrl); } catch (_) {}
-        });
-        autoSeedRuntime.mediaItems = [];
-        renderAutoSeedMediaGrid();
-    }
-
-    function renderAutoSeedMediaGrid() {
-        const grid = document.getElementById('s45MediaPreviewGrid');
-        const badge = document.getElementById('s45MediaBadge');
-        const clearBtn = document.getElementById('s45ClearMediaBtn');
-        const count = autoSeedRuntime.mediaItems.length;
-
-        if (badge) badge.textContent = `${count}/6 tệp`;
-        if (clearBtn) clearBtn.classList.toggle('hidden', count === 0);
-        if (!grid) return;
-
-        if (!count) {
-            grid.classList.add('hidden');
-            grid.innerHTML = '';
-            return;
-        }
-
-        grid.classList.remove('hidden');
-        grid.innerHTML = '';
-        autoSeedRuntime.mediaItems.forEach((item, idx) => {
-            const card = document.createElement('div');
-            card.className = 'relative rounded-xl overflow-hidden border border-slate-200 bg-slate-900 aspect-square flex items-center justify-center';
-            if (item.isVideo) {
-                card.innerHTML = `
-                    <video src="${item.previewUrl}" class="w-full h-full object-cover opacity-80" muted></video>
-                    <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">🎬 ${item.sizeMB}MB</span>
-                    <button type="button" class="s45-del-media absolute top-1 right-1 w-6 h-6 rounded-full bg-rose-600 text-white text-xs font-extrabold flex items-center justify-center shadow hover:bg-rose-700">×</button>
-                `;
-            } else {
-                card.innerHTML = `
-                    <img src="${item.previewUrl}" alt="Ảnh ${idx + 1}" class="w-full h-full object-cover">
-                    <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/80 text-white text-[9px] font-bold">🖼️ #${idx + 1}</span>
-                    <button type="button" class="s45-del-media absolute top-1 right-1 w-6 h-6 rounded-full bg-rose-600 text-white text-xs font-extrabold flex items-center justify-center shadow hover:bg-rose-700">×</button>
-                `;
-            }
-            card.querySelector('.s45-del-media').onclick = () => {
-                try { URL.revokeObjectURL(item.previewUrl); } catch (_) {}
-                autoSeedRuntime.mediaItems.splice(idx, 1);
-                renderAutoSeedMediaGrid();
+            const manifestObj = {
+                name: 'AI FB Group Studio Pro',
+                short_name: 'AI FB Studio',
+                description: 'Công cụ AI tự động đăng bài & Seeding hội nhóm Facebook chuyên nghiệp',
+                start_url: getPublicShareUrl(),
+                display: 'standalone',
+                background_color: '#0f172a',
+                theme_color: '#2563eb',
+                icons: [
+                    { src: iconDataUrl, sizes: '192x192', type: 'image/svg+xml' },
+                    { src: iconDataUrl, sizes: '512x512', type: 'image/svg+xml' }
+                ]
             };
-            grid.appendChild(card);
-        });
-    }
+            const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+            const manifestLink = document.createElement('link');
+            manifestLink.id = 's46PwaManifestLink';
+            manifestLink.rel = 'manifest';
+            manifestLink.href = URL.createObjectURL(blob);
+            head.appendChild(manifestLink);
 
-    function setAutoSeedScheduleMode(mode) {
-        autoSeedCfg.scheduleMode = mode === 'slots' ? 'slots' : 'interval';
-        saveAutoSeedConfig();
-
-        const btnInt = document.getElementById('s45ModeIntervalBtn');
-        const btnSlot = document.getElementById('s45ModeSlotsBtn');
-        const boxInt = document.getElementById('s45IntervalConfigBox');
-        const boxSlot = document.getElementById('s45SlotsConfigBox');
-
-        if (btnInt && btnSlot) {
-            if (autoSeedCfg.scheduleMode === 'interval') {
-                btnInt.className = 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-blue-600 text-white shadow-sm transition';
-                btnSlot.className = 'flex-1 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
-            } else {
-                btnInt.className = 'flex-1 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
-                btnSlot.className = 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition';
-            }
-        }
-        if (boxInt) boxInt.classList.toggle('hidden', autoSeedCfg.scheduleMode !== 'interval');
-        if (boxSlot) boxSlot.classList.toggle('hidden', autoSeedCfg.scheduleMode !== 'slots');
-        updateAutoSeedCountdownDisplay();
-    }
-
-    function renderAutoSeedTimeSlots() {
-        const container = document.getElementById('s45TimeSlotsChips');
-        if (!container) return;
-        container.innerHTML = '';
-
-        const sorted = Array.from(new Set(autoSeedCfg.timeSlots)).sort();
-        autoSeedCfg.timeSlots = sorted;
-
-        if (!sorted.length) {
-            container.innerHTML = '<span class="text-xs text-slate-400 italic">Chưa chọn khung giờ nào. Hãy thêm giờ bên dưới!</span>';
-            return;
-        }
-
-        sorted.forEach(slot => {
-            const chip = document.createElement('span');
-            chip.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-extrabold';
-            chip.innerHTML = `<span>⏰ ${escapeHtml(slot)}</span><button type="button" class="text-rose-500 hover:text-rose-700 font-black ml-0.5">×</button>`;
-            chip.querySelector('button').onclick = () => {
-                autoSeedCfg.timeSlots = autoSeedCfg.timeSlots.filter(s => s !== slot);
-                saveAutoSeedConfig();
-                renderAutoSeedTimeSlots();
-                updateAutoSeedCountdownDisplay();
-            };
-            container.appendChild(chip);
-        });
-    }
-
-    function addAutoSeedTimeSlot() {
-        const inp = document.getElementById('s45AddSlotInput');
-        const val = (inp?.value || '').trim();
-        if (!/^\d{2}:\d{2}$/.test(val)) {
-            safeToast('Vui lòng chọn khung giờ hợp lệ (ví dụ: 09:30)!', 'warning');
-            return;
-        }
-        if (!autoSeedCfg.timeSlots.includes(val)) {
-            autoSeedCfg.timeSlots.push(val);
-            autoSeedCfg.timeSlots.sort();
-            saveAutoSeedConfig();
-            renderAutoSeedTimeSlots();
-            updateAutoSeedCountdownDisplay();
-        }
-        if (inp) inp.value = '';
-    }
-
-    async function dispatchAutoSeedBatch(triggerLabel = 'Theo lịch') {
-        if (autoSeedRuntime.isDispatching) return false;
-        readAutoSeedInputsToConfig();
-
-        const links = parseAutoSeedLinks();
-        const attachLinks = parseAutoSeedAttachLinks();
-        const comments = parseAutoSeedComments();
-
-        if (!links.length) {
-            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Link Bài Viết Facebook mục tiêu!', 'error');
-            return false;
-        }
-        if (!comments.length && !attachLinks.length && !autoSeedRuntime.mediaItems.length) {
-            safeToast('Vui lòng nhập nội dung bình luận, gắn Link đính kèm hoặc chọn Ảnh/Video!', 'error');
-            return false;
-        }
-
-        autoSeedRuntime.isDispatching = true;
-        const activeProf = getActiveProfile();
-
-        try {
-            const fd = new FormData();
-            fd.append('links', JSON.stringify(links));
-            fd.append('attach_links', JSON.stringify(attachLinks));
-            fd.append('attach_link_prefix', (autoSeedCfg.attachLinkPrefix || '').trim());
-            fd.append('comments', JSON.stringify(comments));
-            fd.append('posts_per_group', String(autoSeedCfg.postsPerGroup));
-            fd.append('delay_min', String(autoSeedCfg.delayMinSec));
-            fd.append('delay_max', String(autoSeedCfg.delayMaxSec));
-            fd.append('skip_commented', autoSeedCfg.skipCommented ? 'true' : 'false');
-            fd.append('profile_id', activeProf?.id || 'profile_main_1');
-            fd.append('profile_name', activeProf?.name || 'Nick Chính');
-            fd.append('trigger_label', triggerLabel);
-
-            autoSeedRuntime.mediaItems.forEach((item, idx) => {
-                if (item.file) {
-                    fd.append('media', item.file, item.name || `seed_media_${idx + 1}`);
-                }
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                deferredPwaPrompt = e;
+                document.querySelectorAll('.s46-android-install-label').forEach(el => {
+                    el.textContent = '📲 Cài App Ngay (1 Chạm)';
+                });
             });
 
-            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/auto-seed-group`, {
-                method: 'POST',
-                body: fd
+            window.addEventListener('appinstalled', () => {
+                deferredPwaPrompt = null;
+                safeToast('🎉 Đã cài đặt AI FB Group Studio ra màn hình chính điện thoại thành công!', 'success');
             });
-            const data = await res.json().catch(() => ({}));
-
-            if (!res.ok || !data.ok) {
-                throw new Error(data.error || `Auto-Pilot trả về lỗi HTTP ${res.status}`);
-            }
-
-            autoSeedRuntime.completedCycles += 1;
-            const cycEl = document.getElementById('s45CycleCountDisplay');
-            if (cycEl) cycEl.textContent = `#${autoSeedRuntime.completedCycles}`;
-
-            safeToast(
-                `🚀 Auto-Pilot đã nhận lệnh Seeding (${links.length} nhóm/bài • ${attachLinks.length} link gắn kèm • ${autoSeedRuntime.mediaItems.length} ảnh/video)!`,
-                'success'
-            );
-            safeLog(
-                `[Seeding Bài Nhóm - ${triggerLabel}] Đã gửi ${links.length} link mục tiêu + ${attachLinks.length} link đính kèm + ${autoSeedRuntime.mediaItems.length} media sang Auto-Pilot.`,
-                'success'
-            );
-            refreshAutoSeedHistory();
-            return true;
-        } catch (err) {
-            safeToast(`❌ Không gửi được lệnh Seeding sang Auto-Pilot: ${err.message}`, 'error');
-            safeLog(`[Seeding Bài Nhóm] Lỗi kết nối Auto-Pilot: ${err.message}`, 'error');
-            return false;
-        } finally {
-            autoSeedRuntime.isDispatching = false;
-        }
-    }
-
-    function findNextScheduledSlotLabel() {
-        if (!autoSeedCfg.timeSlots.length) return '';
-        const now = new Date();
-        const curHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-        const upcoming = autoSeedCfg.timeSlots.find(s => s > curHHMM);
-        return upcoming || autoSeedCfg.timeSlots[0];
-    }
-
-    function updateAutoSeedCountdownDisplay() {
-        const timerDisp = document.getElementById('s45CountdownDisplay');
-        const timerSub = document.getElementById('s45CountdownSubtext');
-        if (!timerDisp) return;
-
-        if (!autoSeedRuntime.isRunning) {
-            if (autoSeedCfg.scheduleMode === 'interval') {
-                timerDisp.textContent = formatMMSS((autoSeedCfg.intervalMinutes || 15) * 60);
-                if (timerSub) timerSub.textContent = `Chờ bật lịch (lặp mỗi ${autoSeedCfg.intervalMinutes} phút)`;
-            } else {
-                const nextSlot = findNextScheduledSlotLabel();
-                timerDisp.textContent = nextSlot || '--:--';
-                if (timerSub) timerSub.textContent = 'Chờ bật lịch theo Khung giờ đã chọn';
-            }
-            return;
-        }
-
-        if (autoSeedCfg.scheduleMode === 'interval') {
-            timerDisp.textContent = formatMMSS(autoSeedRuntime.secondsRemaining);
-            if (timerSub) timerSub.textContent = `Đang chạy tự động • Lặp mỗi ${autoSeedCfg.intervalMinutes} phút`;
-        } else {
-            const nextSlot = findNextScheduledSlotLabel();
-            timerDisp.textContent = nextSlot || '--:--';
-            if (timerSub) timerSub.textContent = `Đang canh giờ vàng (${autoSeedCfg.timeSlots.length} khung giờ/ngày)`;
-        }
-    }
-
-    async function startAutoSeedScheduler() {
-        readAutoSeedInputsToConfig();
-        const links = parseAutoSeedLinks();
-        const attachLinks = parseAutoSeedAttachLinks();
-        const comments = parseAutoSeedComments();
-
-        if (!links.length) {
-            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Bài Viết mục tiêu trước khi chạy!', 'error');
-            return;
-        }
-        if (!comments.length && !attachLinks.length && !autoSeedRuntime.mediaItems.length) {
-            safeToast('Vui lòng nhập nội dung bình luận, gắn Link đính kèm hoặc chọn Ảnh/Video!', 'error');
-            return;
-        }
-        if (autoSeedCfg.scheduleMode === 'slots' && !autoSeedCfg.timeSlots.length) {
-            safeToast('Vui lòng chọn ít nhất 1 khung giờ trong ngày!', 'warning');
-            return;
-        }
-
-        autoSeedRuntime.isRunning = true;
-        autoSeedRuntime.secondsRemaining = autoSeedCfg.intervalMinutes * 60;
-        updateAutoSeedControlButtons();
-
-        if (autoSeedCfg.scheduleMode === 'interval') {
-            const ok = await dispatchAutoSeedBatch('Lượt mở đầu');
-            if (!ok) {
-                stopAutoSeedScheduler(false);
-                return;
-            }
-        } else {
-            safeToast(`⏰ Đã bật lịch Seeding theo ${autoSeedCfg.timeSlots.length} khung giờ trong ngày!`, 'success');
-            safeLog(`[Seeding Bài Nhóm] Đã bật lịch tự động theo khung giờ: ${autoSeedCfg.timeSlots.join(', ')}`, 'success');
-        }
-
-        if (autoSeedRuntime.schedulerTimer) clearInterval(autoSeedRuntime.schedulerTimer);
-        autoSeedRuntime.schedulerTimer = setInterval(async () => {
-            if (!autoSeedRuntime.isRunning) return;
-
-            if (autoSeedCfg.scheduleMode === 'interval') {
-                autoSeedRuntime.secondsRemaining -= 1;
-                if (autoSeedRuntime.secondsRemaining <= 0) {
-                    autoSeedRuntime.secondsRemaining = autoSeedCfg.intervalMinutes * 60;
-                    await dispatchAutoSeedBatch(`Chu kỳ ${autoSeedCfg.intervalMinutes} phút`);
-                }
-            } else {
-                const now = new Date();
-                const yyyy = now.getFullYear();
-                const mm = String(now.getMonth() + 1).padStart(2, '0');
-                const dd = String(now.getDate()).padStart(2, '0');
-                const hh = String(now.getHours()).padStart(2, '0');
-                const mi = String(now.getMinutes()).padStart(2, '0');
-                const hhmm = `${hh}:${mi}`;
-                const slotKey = `${yyyy}-${mm}-${dd} ${hhmm}`;
-
-                if (autoSeedCfg.timeSlots.includes(hhmm) && autoSeedRuntime.lastTriggeredSlotKey !== slotKey) {
-                    autoSeedRuntime.lastTriggeredSlotKey = slotKey;
-                    await dispatchAutoSeedBatch(`Khung giờ ${hhmm}`);
-                }
-            }
-            updateAutoSeedCountdownDisplay();
-        }, 1000);
-
-        updateAutoSeedCountdownDisplay();
-    }
-
-    async function stopAutoSeedScheduler(sendStopToBridge = true) {
-        autoSeedRuntime.isRunning = false;
-        if (autoSeedRuntime.schedulerTimer) {
-            clearInterval(autoSeedRuntime.schedulerTimer);
-            autoSeedRuntime.schedulerTimer = null;
-        }
-        updateAutoSeedControlButtons();
-        updateAutoSeedCountdownDisplay();
-
-        if (sendStopToBridge) {
-            try {
-                await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/seed-stop`, { method: 'POST' });
-            } catch (_) {}
-            safeToast('⏹️ Đã dừng lịch Tự Động Seeding Bài Nhóm.', 'info');
-            safeLog('[Seeding Bài Nhóm] Người dùng đã bấm dừng chiến dịch Seeding.', 'warning');
-        }
-    }
-
-    function updateAutoSeedControlButtons() {
-        const startBtn = document.getElementById('s45StartSeedBtn');
-        const stopBtn = document.getElementById('s45StopSeedBtn');
-        const liveDot = document.getElementById('s45SidebarSeedLiveDot');
-        if (startBtn) startBtn.classList.toggle('hidden', autoSeedRuntime.isRunning);
-        if (stopBtn) stopBtn.classList.toggle('hidden', !autoSeedRuntime.isRunning);
-        if (liveDot) liveDot.classList.toggle('hidden', !autoSeedRuntime.isRunning);
-    }
-
-    async function refreshAutoSeedHistory() {
-        try {
-            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/seed-history`, { method: 'GET' });
-            if (!res.ok) return;
-            const data = await res.json().catch(() => ({}));
-            if (data && Array.isArray(data.history)) {
-                renderAutoSeedHistoryList(data.history, data.totalSeededCount || 0);
-            }
         } catch (_) {}
     }
 
-    function renderAutoSeedHistoryList(items, totalMemoryCount) {
-        const listEl = document.getElementById('s45HistoryList');
-        const statEl = document.getElementById('s45TotalSeededDisplay');
-        if (statEl) statEl.textContent = String(items.filter(x => x.status === 'success').length);
-        const memEl = document.getElementById('s45MemoryCountLabel');
-        if (memEl) memEl.textContent = `Đã ghi nhớ ${totalMemoryCount} bài đã seeding`;
-        if (!listEl) return;
-
-        if (!items.length) {
-            listEl.innerHTML = '<p class="text-xs text-slate-400 italic text-center py-6">Chưa có lượt seeding bài nhóm nào. Dán link, chọn ảnh/video rồi bấm "Chạy Thử 1 Lượt Ngay" hoặc "Bắt Đầu Tự Động Seeding"!</p>';
+    function triggerWindowsAppDownload() {
+        const rawUrl = (downloadCfg.windowsUrl || '').trim();
+        if (!rawUrl) {
+            if (isOwnerLoggedIn()) {
+                safeToast('💡 Bạn chưa gắn link Google Drive tải file .EXE! Kéo xuống khung màu vàng bên dưới để dán link nhé.', 'warning');
+                const ownerBox = document.getElementById('s46OwnerDownloadConfigBox');
+                if (ownerBox) {
+                    ownerBox.classList.remove('hidden');
+                    ownerBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            } else {
+                safeToast('📩 Link tải file cài đặt Windows đang được cập nhật. Vui lòng nhắn Zalo CSKH ở góc dưới trái để nhận file .EXE ngay!', 'info');
+            }
             return;
         }
 
-        listEl.innerHTML = '';
-        items.slice(0, 40).forEach(entry => {
-            const isOk = entry.status === 'success';
-            const row = document.createElement('div');
-            row.className = `p-3 rounded-xl border text-xs space-y-1 ${isOk ? 'bg-emerald-50/60 border-emerald-200' : 'bg-amber-50/60 border-amber-200'}`;
-            row.innerHTML = `
-                <div class="flex items-center justify-between gap-2">
-                    <span class="font-extrabold ${isOk ? 'text-emerald-800' : 'text-amber-800'}">${isOk ? '✅ Seeding thành công' : '⚠️ Bỏ qua / Lỗi'}</span>
-                    <span class="text-[10px] font-mono text-slate-500">${escapeHtml(entry.time || '')}</span>
-                </div>
-                <div class="text-[11px] text-slate-700 break-words whitespace-pre-line s45-h-cmt"></div>
-                <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-slate-500">
-                    <span class="s45-h-media font-semibold text-indigo-700"></span>
-                    <a target="_blank" rel="noopener noreferrer" class="s45-h-link text-blue-600 hover:underline font-bold">🔗 Mở bài viết →</a>
-                </div>
-            `;
-            row.querySelector('.s45-h-cmt').textContent = entry.comment || entry.message || '';
-            row.querySelector('.s45-h-media').textContent = entry.mediaName ? `📎 Đính kèm: ${entry.mediaName}` : '📝 Chỉ văn bản / link';
-            const linkEl = row.querySelector('.s45-h-link');
-            if (entry.postUrl) {
-                linkEl.href = entry.postUrl;
-            } else {
-                linkEl.classList.add('hidden');
+        const finalUrl = normalizeDownloadLink(rawUrl);
+        window.open(finalUrl, '_blank', 'noopener,noreferrer');
+        safeToast('⬇️ Đang bắt đầu tải AI_FB_AutoPilot_Pro cho Windows! Tải xong hãy mở file và làm theo hướng dẫn 3 bước bên dưới.', 'success');
+        switchDownloadGuideTab('windows');
+    }
+
+    async function triggerAndroidPwaInstall() {
+        if (deferredPwaPrompt) {
+            try {
+                deferredPwaPrompt.prompt();
+                const choice = await deferredPwaPrompt.userChoice;
+                if (choice && choice.outcome === 'accepted') {
+                    safeToast('🎉 Đang thêm biểu tượng AI FB Group Studio ra màn hình chính Android...', 'success');
+                }
+                deferredPwaPrompt = null;
+                return;
+            } catch (_) {}
+        }
+
+        switchDownloadGuideTab('android');
+        const guideBox = document.getElementById('s46InstallGuideCard');
+        if (guideBox) guideBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        safeToast('📱 Trên Chrome Android: Bấm dấu 3 chấm (⋮) góc trên phải → chọn "Cài đặt ứng dụng" hoặc "Thêm vào màn hình chính"!', 'info');
+    }
+
+    function triggerIosPwaGuide() {
+        switchDownloadGuideTab('ios');
+        const guideBox = document.getElementById('s46InstallGuideCard');
+        if (guideBox) guideBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        safeToast('🍎 Trên Safari iPhone: Bấm nút Chia sẻ (⬆️) ở đáy màn hình → chọn "Thêm vào MH chính" → bấm "Thêm"!', 'info');
+    }
+
+    function switchDownloadGuideTab(tab) {
+        activeDownloadGuideTab = tab;
+        ['windows', 'android', 'ios'].forEach(key => {
+            const btn = document.getElementById(`s46GuideTabBtn_${key}`);
+            const pane = document.getElementById(`s46GuidePane_${key}`);
+            const isActive = key === tab;
+            if (btn) {
+                btn.className = isActive
+                    ? 'flex-1 py-2 px-3 rounded-xl text-xs font-extrabold bg-slate-900 text-white shadow-sm transition'
+                    : 'flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
             }
-            listEl.appendChild(row);
+            if (pane) pane.classList.toggle('hidden', !isActive);
         });
     }
 
-    async function clearSeededPostsMemory() {
-        try {
-            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/seed-clear-history`, { method: 'POST' });
-            if (res.ok) {
-                safeToast('🧹 Đã xóa bộ nhớ bài đã seeding! Tool có thể seeding lại các bài cũ.', 'success');
-                refreshAutoSeedHistory();
+    function refreshDownloadCenterDynamicUI() {
+        const ownerBox = document.getElementById('s46OwnerDownloadConfigBox');
+        if (ownerBox) ownerBox.classList.toggle('hidden', !isOwnerLoggedIn());
+
+        const verEls = document.querySelectorAll('.s46-win-version-label');
+        verEls.forEach(el => { el.textContent = downloadCfg.versionLabel || defaultDownloadCfg.versionLabel; });
+        const sizeEls = document.querySelectorAll('.s46-win-size-label');
+        sizeEls.forEach(el => { el.textContent = downloadCfg.fileSizeLabel || defaultDownloadCfg.fileSizeLabel; });
+        const noteEl = document.getElementById('s46WinReleaseNoteText');
+        if (noteEl) noteEl.textContent = downloadCfg.releaseNote || defaultDownloadCfg.releaseNote;
+
+        const statusPill = document.getElementById('s46WinLinkStatusPill');
+        if (statusPill) {
+            if ((downloadCfg.windowsUrl || '').trim()) {
+                statusPill.textContent = '✅ Sẵn sàng tải ngay';
+                statusPill.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-200';
+            } else {
+                statusPill.textContent = '⚙️ Chưa gắn link Drive';
+                statusPill.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200';
             }
-        } catch (err) {
-            safeToast('Không kết nối được Auto-Pilot để xóa bộ nhớ: ' + err.message, 'error');
         }
     }
 
-    async function generateAISeedComments() {
-        const apiKeyRaw = (document.getElementById('geminiApiKeyInput')?.value || '').trim();
-        const apiKey = apiKeyRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || '';
-        const seedHint = (document.getElementById('s45SeedCommentsInput')?.value || '').trim()
-            || (document.getElementById('productInfoInput')?.value || '').trim();
-
-        if (!apiKey) {
-            safeToast('Hãy nhập Google Gemini API Key trong mục Cài Đặt trước để dùng AI viết mẫu bình luận!', 'warning');
-            return;
+    function openQuickDownloadModal() {
+        const modal = document.getElementById('s46QuickDownloadModal');
+        if (modal) {
+            modal.classList.remove('hidden');
+            refreshDownloadCenterDynamicUI();
         }
-        if (!seedHint) {
-            safeToast('Hãy gõ vài chữ mô tả sản phẩm hoặc nội dung bạn muốn seeding vào ô Nội dung bình luận trước!', 'warning');
-            return;
+    }
+
+    function closeQuickDownloadModal() {
+        const modal = document.getElementById('s46QuickDownloadModal');
+        if (modal) modal.classList.add('hidden');
+    }
+
+    function injectDownloadCenterUI() {
+        const platform = detectUserPlatform();
+        const shareUrl = getPublicShareUrl();
+        const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&color=0f172a&bgcolor=ffffff&data=${encodeURIComponent(shareUrl)}`;
+
+        // 1. Nút menu bên cột trái: "⬇️ Tải App (PC & Mobile)"
+        const seedingNavBtn = document.querySelector('#appSidebar [data-nav="auto-seeding"]')
+            || document.querySelector('#appSidebar [data-nav="campaign"]');
+        if (seedingNavBtn && !document.querySelector('#appSidebar [data-nav="download-center"]')) {
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            dlBtn.setAttribute('data-nav', 'download-center');
+            dlBtn.className = 'nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800/80 hover:text-white transition';
+            dlBtn.innerHTML = `
+                <span class="flex items-center gap-3">⬇️ <span>Tải App (PC / Mobile)</span></span>
+                <span class="px-1.5 py-0.5 rounded bg-gradient-to-r from-sky-500 to-indigo-500 text-white text-[9px] font-extrabold shadow-sm">APP</span>
+            `;
+            dlBtn.onclick = () => window.switchSaaSView('download-center');
+            seedingNavBtn.insertAdjacentElement('afterend', dlBtn);
         }
 
-        const btn = document.getElementById('s45AiGenSeedBtn');
-        const oldTxt = btn ? btn.textContent : '';
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = '⏳ AI đang viết...';
+        // 2. Nút nhanh ngay tại màn hình Đăng Nhập (để khách mới tải được luôn trước khi đăng nhập)
+        const authOverlayCard = document.querySelector('#authGateOverlay .border-t.border-slate-100');
+        if (authOverlayCard && !document.getElementById('s46AuthQuickDownloadBtn')) {
+            const btnWrap = document.createElement('div');
+            btnWrap.className = 'mt-2.5';
+            btnWrap.innerHTML = `
+                <button type="button" id="s46AuthQuickDownloadBtn" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white text-xs font-extrabold shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition">
+                    <span>⬇️ Tải App Về Máy Tính (.EXE) Hoặc Điện Thoại</span>
+                </button>
+            `;
+            authOverlayCard.appendChild(btnWrap);
+            btnWrap.querySelector('#s46AuthQuickDownloadBtn').onclick = openQuickDownloadModal;
         }
 
-        try {
-            const prompt = `Bạn là chuyên gia Seeding Facebook Group tự nhiên tại Việt Nam.
-Hãy viết đúng 5 mẫu bình luận seeding ngắn gọn (1-2 câu mỗi mẫu), tự nhiên như người dùng thật, không sặc mùi spam quảng cáo, để thả bình luận vào các bài viết trong hội nhóm nhằm thu hút sự chú ý về nội dung/sản phẩm sau:
-"${seedHint}"
-CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số thứ tự, không giải thích thêm).`;
+        // 3. Modal tải nhanh (dùng khi bấm từ màn hình Đăng nhập)
+        if (!document.getElementById('s46QuickDownloadModal')) {
+            const modal = document.createElement('div');
+            modal.id = 's46QuickDownloadModal';
+            modal.className = 'hidden fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto';
+            modal.innerHTML = `
+                <div class="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto">
+                    <div class="px-6 py-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 text-white flex items-center justify-between gap-3">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40 text-[10px] font-extrabold">ĐA NỀN TẢNG</span>
+                                <h3 class="text-base font-extrabold">Tải AI FB Group Studio Pro</h3>
+                            </div>
+                            <p class="text-[11px] text-slate-300 mt-0.5">Thiết bị của bạn: <strong class="text-emerald-300">${platform.icon} ${escapeHtml(platform.label)}</strong></p>
+                        </div>
+                        <button type="button" id="s46CloseQuickModalBtn" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center transition">✕</button>
+                    </div>
+                    <div class="p-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="p-4 rounded-2xl bg-gradient-to-b from-blue-50 to-white border-2 ${platform.os === 'windows' ? 'border-blue-500 shadow-md' : 'border-slate-200'} flex flex-col justify-between gap-3">
+                            <div class="space-y-1.5">
+                                <div class="text-2xl">💻</div>
+                                <div class="text-sm font-extrabold text-slate-900">Máy tính Windows</div>
+                                <div class="text-[11px] text-slate-500">Bản Full Auto-Pilot 100% (File .EXE mở 1-Click, không cần Python).</div>
+                            </div>
+                            <button type="button" id="s46ModalWinBtn" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-extrabold shadow transition">
+                                ⬇️ Tải Bản .EXE
+                            </button>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-gradient-to-b from-emerald-50 to-white border-2 ${platform.os === 'android' ? 'border-emerald-500 shadow-md' : 'border-slate-200'} flex flex-col justify-between gap-3">
+                            <div class="space-y-1.5">
+                                <div class="text-2xl">🤖</div>
+                                <div class="text-sm font-extrabold text-slate-900">Điện thoại Android</div>
+                                <div class="text-[11px] text-slate-500">Cài thẳng ra màn hình chính Chrome 1 chạm — AI viết bài mọi lúc.</div>
+                            </div>
+                            <button type="button" id="s46ModalAndroidBtn" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-extrabold shadow transition">
+                                <span class="s46-android-install-label">📲 Cài Lên Android</span>
+                            </button>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-gradient-to-b from-slate-100 to-white border-2 ${platform.os === 'ios' ? 'border-slate-900 shadow-md' : 'border-slate-200'} flex flex-col justify-between gap-3">
+                            <div class="space-y-1.5">
+                                <div class="text-2xl">🍎</div>
+                                <div class="text-sm font-extrabold text-slate-900">iPhone / iPad</div>
+                                <div class="text-[11px] text-slate-500">Mở bằng Safari → bấm Chia sẻ (⬆️) → Thêm vào MH chính.</div>
+                            </div>
+                            <button type="button" id="s46ModalIosBtn" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold shadow transition">
+                                🍎 Xem Cách Cài
+                            </button>
+                        </div>
+                    </div>
+                    <div class="px-5 pb-5">
+                        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                            <div class="text-xs text-slate-600">
+                                <strong class="text-slate-900">📱 Mở nhanh trên điện thoại:</strong> Quét mã QR bằng Camera hoặc copy link gửi sang Zalo.
+                            </div>
+                            <button type="button" id="s46ModalCopyWebLinkBtn" class="px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-extrabold transition shrink-0">
+                                📋 Copy Link Mobile
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
 
-            const res = await nativeFetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: [{ parts: [{ text: prompt }] }],
-                        generationConfig: { temperature: 0.9 }
-                    })
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) closeQuickDownloadModal();
+            });
+            document.getElementById('s46CloseQuickModalBtn').onclick = closeQuickDownloadModal;
+            document.getElementById('s46ModalWinBtn').onclick = triggerWindowsAppDownload;
+            document.getElementById('s46ModalAndroidBtn').onclick = triggerAndroidPwaInstall;
+            document.getElementById('s46ModalIosBtn').onclick = () => {
+                safeToast('🍎 Trên iPhone: Mở link bằng Safari → bấm nút Chia sẻ (⬆️) ở giữa dưới màn hình → chọn "Thêm vào MH chính" → bấm "Thêm"!', 'info');
+            };
+            document.getElementById('s46ModalCopyWebLinkBtn').onclick = () => {
+                copyTextFallback(shareUrl, '📋 Đã copy đường link mở App trên điện thoại!');
+            };
+        }
+
+        // 4. Trang Trung Tâm Tải Xuống Đẹp Mắt (#view-download-center)
+        const campaignView = document.getElementById('view-campaign');
+        if (campaignView && campaignView.parentElement && !document.getElementById('view-download-center')) {
+            const section = document.createElement('section');
+            section.id = 'view-download-center';
+            section.className = 'saas-view hidden space-y-6';
+
+            const winHighlight = platform.os === 'windows';
+            const andHighlight = platform.os === 'android';
+            const iosHighlight = platform.os === 'ios';
+
+            section.innerHTML = `
+                <!-- HERO BANNER BẮT MẮT -->
+                <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-indigo-950 to-blue-900 text-white p-6 sm:p-8 shadow-xl border border-indigo-500/30">
+                    <div class="pointer-events-none absolute -top-20 -right-20 w-72 h-72 rounded-full bg-blue-500/20 blur-3xl"></div>
+                    <div class="pointer-events-none absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-purple-500/20 blur-3xl"></div>
+
+                    <div class="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                        <div class="space-y-3 max-w-2xl">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[11px] font-extrabold">
+                                    ✨ Tự nhận diện: ${platform.icon} ${escapeHtml(platform.label)}
+                                </span>
+                                <span class="s46-win-version-label px-3 py-1 rounded-full bg-white/10 text-sky-200 border border-white/15 text-[11px] font-bold">
+                                    ${escapeHtml(downloadCfg.versionLabel)}
+                                </span>
+                                <span class="px-3 py-1 rounded-full bg-amber-400/20 text-amber-200 border border-amber-400/30 text-[11px] font-bold">
+                                    ☁️ Tự động cập nhật mới nhất
+                                </span>
+                            </div>
+
+                            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+                                Tải <span class="text-transparent bg-clip-text bg-gradient-to-r from-sky-300 via-blue-200 to-emerald-300">AI FB Group Studio Pro</span> Về Máy Tính & Điện Thoại
+                            </h2>
+                            <p id="s46WinReleaseNoteText" class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                                ${escapeHtml(downloadCfg.releaseNote)}
+                            </p>
+
+                            <div class="flex flex-wrap items-center gap-2.5 pt-1">
+                                <button type="button" id="s46HeroPrimaryBtn" class="px-5 py-3 rounded-2xl bg-gradient-to-r from-sky-400 via-blue-500 to-indigo-500 hover:from-sky-500 hover:to-indigo-600 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-blue-500/30 flex items-center gap-2 transition transform active:scale-[0.98]">
+                                    <span>${platform.os === 'android' ? '📲 Cài App Lên Android Ngay' : platform.os === 'ios' ? '🍎 Cài App Lên iPhone Ngay' : '⬇️ Tải Ngay Bản Windows (.EXE)'}</span>
+                                </button>
+                                <button type="button" id="s46HeroCopyShareBtn" class="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-bold text-xs sm:text-sm transition">
+                                    🔗 Copy Link Gửi Khách Hàng
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- THẺ MÃ QR QUÉT NHANH SANG ĐIỆN THOẠI -->
+                        <div class="shrink-0 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl p-4 flex items-center gap-4 self-start lg:self-center">
+                            <div class="bg-white p-2 rounded-xl shadow-lg shrink-0">
+                                <img id="s46MobileQrImage" src="${qrImgUrl}" alt="Mã QR tải trên điện thoại"
+                                    class="w-24 h-24 sm:w-28 sm:h-28 rounded-lg object-contain"
+                                    onerror="this.onerror=null;this.src='https://placehold.co/120x120/0f172a/ffffff?text=QR+MOBILE';">
+                            </div>
+                            <div class="space-y-1.5 max-w-[165px]">
+                                <div class="text-xs font-extrabold text-white">📱 Quét QR Bằng Điện Thoại</div>
+                                <p class="text-[11px] text-slate-300 leading-snug">Mở Camera iPhone hoặc Zalo quét mã này để cài thẳng App ra màn hình điện thoại trong 5 giây.</p>
+                                <span class="inline-block px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">Android & iOS</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3 THẺ TẢI XUỐNG NỀN TẢNG CHÍNH -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+
+                    <!-- CARD 1: WINDOWS PC (.EXE ALL-IN-ONE) -->
+                    <div class="relative bg-white rounded-3xl border-2 ${winHighlight ? 'border-blue-600 shadow-xl shadow-blue-500/10' : 'border-slate-200 shadow-sm'} p-6 flex flex-col justify-between gap-5 transition hover:-translate-y-0.5 hover:shadow-lg">
+                        ${winHighlight ? '<span class="absolute -top-3 left-6 px-3 py-1 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-[10px] font-extrabold shadow">⭐ PHÙ HỢP NHẤT VỚI MÁY BẠN</span>' : '<span class="absolute -top-3 left-6 px-3 py-1 rounded-full bg-blue-600 text-white text-[10px] font-extrabold shadow">🔥 BẢN FULL TỰ ĐỘNG 100%</span>'}
+
+                        <div class="space-y-4 pt-1">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-sky-400 text-white flex items-center justify-center text-3xl shadow-lg shadow-blue-500/25">💻</div>
+                                <span id="s46WinLinkStatusPill" class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-200">✅ Sẵn sàng tải ngay</span>
+                            </div>
+                            <div>
+                                <h3 class="text-lg font-extrabold text-slate-900">Máy Tính Windows</h3>
+                                <p class="s46-win-size-label text-xs font-semibold text-blue-600 mt-0.5">${escapeHtml(downloadCfg.fileSizeLabel)}</p>
+                            </div>
+                            <ul class="space-y-2 text-xs text-slate-600">
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Chạy Auto-Pilot 100% rảnh tay:</b> Tự động đăng bài, Seeding kèm Link + Ảnh/Video theo lịch.</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Mở 1-Click All-in-One:</b> Không cần cài Python, không hiện màn hình đen CMD.</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Đa Nick Chrome sạch:</b> Đăng nhập Facebook qua 2FA mượt mà, có Phanh An Toàn.</span></li>
+                            </ul>
+                        </div>
+
+                        <div class="space-y-2">
+                            <button type="button" id="s46CardWinDownloadBtn" class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-xs shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition">
+                                <span>⬇️ Tải Ngay Cho Windows (.EXE)</span>
+                            </button>
+                            <button type="button" id="s46CardWinCopyBtn" class="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 font-bold text-[11px] transition">
+                                📋 Copy Link Tải File .EXE
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- CARD 2: ĐIỆN THOẠI ANDROID (CÀI APP 1 CHẠM) -->
+                    <div class="relative bg-white rounded-3xl border-2 ${andHighlight ? 'border-emerald-500 shadow-xl shadow-emerald-500/10' : 'border-slate-200 shadow-sm'} p-6 flex flex-col justify-between gap-5 transition hover:-translate-y-0.5 hover:shadow-lg">
+                        ${andHighlight ? '<span class="absolute -top-3 left-6 px-3 py-1 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white text-[10px] font-extrabold shadow">⭐ PHÙ HỢP NHẤT VỚI MÁY BẠN</span>' : '<span class="absolute -top-3 left-6 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">⚡ KHÔNG CẦN CH PLAY</span>'}
+
+                        <div class="space-y-4 pt-1">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 text-white flex items-center justify-center text-3xl shadow-lg shadow-emerald-500/25">🤖</div>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">Siêu nhẹ &lt; 1MB</span>
+                            </div>
+                            <div>
+                                <h3 class="text-lg font-extrabold text-slate-900">Điện Thoại Android</h3>
+                                <p class="text-xs font-semibold text-emerald-600 mt-0.5">Web App Toàn Màn Hình (PWA • Chrome)</p>
+                            </div>
+                            <ul class="space-y-2 text-xs text-slate-600">
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Tạo biểu tượng App riêng</b> ngoài màn hình chính điện thoại chỉ với 1 chạm.</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>AI viết bài & tạo 5 bình luận</b> bán hàng mọi lúc mọi nơi, copy đăng nhóm trong 3 giây.</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Quản lý bản quyền Cloud từ xa:</b> Cấp key, gia hạn, khóa khách ngay trên điện thoại.</span></li>
+                            </ul>
+                        </div>
+
+                        <div class="space-y-2">
+                            <button type="button" id="s46CardAndroidBtn" class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 transition">
+                                <span class="s46-android-install-label">📲 Cài App Lên Android</span>
+                            </button>
+                            <button type="button" id="s46CardAndroidGuideBtn" class="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 font-bold text-[11px] transition">
+                                📖 Xem Hướng Dẫn Cài 2 Bước
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- CARD 3: ĐIỆN THOẠI IPHONE / IPAD (IOS) -->
+                    <div class="relative bg-white rounded-3xl border-2 ${iosHighlight ? 'border-slate-900 shadow-xl shadow-slate-500/10' : 'border-slate-200 shadow-sm'} p-6 flex flex-col justify-between gap-5 transition hover:-translate-y-0.5 hover:shadow-lg">
+                        ${iosHighlight ? '<span class="absolute -top-3 left-6 px-3 py-1 rounded-full bg-slate-900 text-white text-[10px] font-extrabold shadow">⭐ PHÙ HỢP NHẤT VỚI MÁY BẠN</span>' : '<span class="absolute -top-3 left-6 px-3 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-extrabold">🍎 SAFARI WEB APP</span>'}
+
+                        <div class="space-y-4 pt-1">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-slate-900 to-slate-600 text-white flex items-center justify-center text-3xl shadow-lg">🍎</div>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200">iOS 14+ / iPadOS</span>
+                            </div>
+                            <div>
+                                <h3 class="text-lg font-extrabold text-slate-900">iPhone & iPad (iOS)</h3>
+                                <p class="text-xs font-semibold text-slate-600 mt-0.5">Cài trực tiếp từ Safari • Không cần App Store</p>
+                            </div>
+                            <ul class="space-y-2 text-xs text-slate-600">
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Chạy tràn màn hình cực mượt</b> như ứng dụng gốc, không tốn dung lượng bộ nhớ máy.</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Đồng bộ 100% tài khoản Cloud</b> & kho sản phẩm, hỗ trợ bán hàng di động siêu nhanh.</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-500 font-black">✓</span><span><b>Tự động nhận bản cập nhật mới</b> ngay khi mở lại mà không cần tải lại file.</span></li>
+                            </ul>
+                        </div>
+
+                        <div class="space-y-2">
+                            <button type="button" id="s46CardIosBtn" class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 hover:from-black hover:to-slate-900 text-white font-extrabold text-xs shadow-lg flex items-center justify-center gap-2 transition">
+                                <span>🍎 Cài Lên Màn Hình iPhone</span>
+                            </button>
+                            <button type="button" id="s46CardCopyMobileBtn" class="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition">
+                                🔗 Copy Link Mở Bằng Safari
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HƯỚNG DẪN CÀI ĐẶT NHANH TRỰC QUAN 3 TAB -->
+                <div id="s46InstallGuideCard" class="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                        <div>
+                            <h3 class="text-sm font-extrabold text-slate-900">🧭 Hướng Dẫn Cài Đặt Chi Tiết Trong 30 Giây</h3>
+                            <p class="text-xs text-slate-500">Chọn thiết bị bạn đang sử dụng để xem 3 bước mở App dễ hiểu nhất</p>
+                        </div>
+                        <div class="flex gap-2 w-full sm:w-auto">
+                            <button type="button" id="s46GuideTabBtn_windows" class="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold bg-slate-900 text-white shadow-sm transition">💻 Windows (.EXE)</button>
+                            <button type="button" id="s46GuideTabBtn_android" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">🤖 Android</button>
+                            <button type="button" id="s46GuideTabBtn_ios" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">🍎 iPhone / iOS</button>
+                        </div>
+                    </div>
+
+                    <div id="s46GuidePane_windows" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-100 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-blue-600 text-white font-extrabold items-center justify-center">1</span>
+                            <div class="font-extrabold text-slate-900">Tải & Giải nén (nếu là .zip/.rar)</div>
+                            <p class="text-slate-600 leading-relaxed">Bấm nút <b>Tải Ngay Cho Windows</b> ở trên. Nếu file tải về là file nén, nhấp chuột phải chọn <b>Giải nén (Extract Here)</b> để lấy file <code>AI_FB_AutoPilot_Pro.exe</code>.</p>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-100 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-blue-600 text-white font-extrabold items-center justify-center">2</span>
+                            <div class="font-extrabold text-slate-900">Bấm đúp chạy & bỏ qua bảng xanh</div>
+                            <p class="text-slate-600 leading-relaxed">Bấm đúp mở file <code>.EXE</code>. Nếu Windows hiện bảng xanh bảo vệ, bấm chữ <b>More info (Thông tin khác)</b> → bấm <b>Run anyway (Vẫn chạy)</b>.</p>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-100 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-blue-600 text-white font-extrabold items-center justify-center">3</span>
+                            <div class="font-extrabold text-slate-900">Đăng nhập & Chạy Tự Động 100%</div>
+                            <p class="text-slate-600 leading-relaxed">Phần mềm tự mở giao diện và sáng sẵn <b>🟢 Auto-Pilot</b>. Bấm <b>🔐 Đăng Nhập FB (Qua 2FA)</b> 1 lần duy nhất để lưu nick là chạy rảnh tay mãi mãi!</p>
+                        </div>
+                    </div>
+
+                    <div id="s46GuidePane_android" class="hidden grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-emerald-600 text-white font-extrabold items-center justify-center">1</span>
+                            <div class="font-extrabold text-slate-900">Mở đường link bằng Google Chrome</div>
+                            <p class="text-slate-600 leading-relaxed">Quét mã QR phía trên bằng Zalo/Camera, sau đó chọn <b>Mở bằng trình duyệt Chrome</b> trên điện thoại Android.</p>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-emerald-600 text-white font-extrabold items-center justify-center">2</span>
+                            <div class="font-extrabold text-slate-900">Bấm "Cài đặt ứng dụng"</div>
+                            <p class="text-slate-600 leading-relaxed">Bấm nút <b>📲 Cài App Lên Android</b> ở trên, hoặc bấm dấu <b>3 chấm dọc (⋮)</b> góc trên cùng bên phải Chrome → chọn <b>Cài đặt ứng dụng</b> (hoặc <i>Thêm vào MH chính</i>).</p>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-emerald-600 text-white font-extrabold items-center justify-center">3</span>
+                            <div class="font-extrabold text-slate-900">Mở biểu tượng 🚀 ngoài màn hình</div>
+                            <p class="text-slate-600 leading-relaxed">Biểu tượng <b>AI FB Studio</b> sẽ xuất hiện ngay ngoài màn hình chính điện thoại — mở lên sử dụng mượt như ứng dụng tải từ cửa hàng!</p>
+                        </div>
+                    </div>
+
+                    <div id="s46GuidePane_ios" class="hidden grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div class="p-4 rounded-2xl bg-slate-100 border border-slate-200 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-slate-900 text-white font-extrabold items-center justify-center">1</span>
+                            <div class="font-extrabold text-slate-900">Mở link bằng trình duyệt Safari</div>
+                            <p class="text-slate-600 leading-relaxed">Trên iPhone/iPad, quét mã QR phía trên bằng <b>Camera gốc</b> để mở thẳng trang Web trong trình duyệt <b>Safari</b>.</p>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-slate-100 border border-slate-200 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-slate-900 text-white font-extrabold items-center justify-center">2</span>
+                            <div class="font-extrabold text-slate-900">Bấm nút Chia sẻ (⬆️) ở đáy màn hình</div>
+                            <p class="text-slate-600 leading-relaxed">Chạm vào biểu tượng <b>ô vuông có mũi tên hướng lên (⬆️)</b> ở chính giữa thanh công cụ dưới cùng của Safari.</p>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-slate-100 border border-slate-200 space-y-1.5">
+                            <span class="inline-flex w-7 h-7 rounded-xl bg-slate-900 text-white font-extrabold items-center justify-center">3</span>
+                            <div class="font-extrabold text-slate-900">Chọn "Thêm vào MH chính"</div>
+                            <p class="text-slate-600 leading-relaxed">Vuốt nhẹ lên chọn dòng <b>Thêm vào MH chính (Add to Home Screen)</b> → bấm <b>Thêm</b> ở góc trên phải là xong!</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- KHUNG CẤU HÌNH LINK TẢI FILE .EXE DÀNH RIÊNG CHO CHỦ SỞ HỮU -->
+                <div id="s46OwnerDownloadConfigBox" class="hidden bg-amber-50/90 rounded-3xl border-2 border-amber-300 p-5 shadow-sm space-y-3.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-2.5">
+                        <div class="flex items-center gap-2">
+                            <span class="text-lg">👑</span>
+                            <div>
+                                <h4 class="text-sm font-extrabold text-amber-950">Khu Vực Chủ Tool: Gắn Link Tải File Windows (.EXE / .ZIP)</h4>
+                                <p class="text-[11px] text-amber-800">Chỉ hiển thị với tài khoản Chủ Sở Hữu — dùng để thử nghiệm link Google Drive / GitHub Release trước khi gắn cố định lên GitHub.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                        <div class="lg:col-span-7">
+                            <label class="block text-xs font-bold text-amber-950 mb-1">Link tải file AI_FB_AutoPilot_Pro (.zip / .rar / .exe trên Google Drive)</label>
+                            <input type="url" id="s46OwnerWinUrlInput" placeholder="https://drive.google.com/file/d/..." class="w-full px-3.5 py-2.5 text-xs font-mono bg-white border border-amber-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                        <div class="lg:col-span-2">
+                            <label class="block text-xs font-bold text-amber-950 mb-1">Phiên bản</label>
+                            <input type="text" id="s46OwnerWinVerInput" placeholder="v4.6 All-in-One" class="w-full px-3 py-2.5 text-xs font-bold bg-white border border-amber-300 rounded-xl">
+                        </div>
+                        <div class="lg:col-span-3">
+                            <label class="block text-xs font-bold text-amber-950 mb-1">Dung lượng hiển thị</label>
+                            <input type="text" id="s46OwnerWinSizeInput" placeholder="~52 MB • Win 10/11" class="w-full px-3 py-2.5 text-xs bg-white border border-amber-300 rounded-xl">
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" id="s46OwnerSaveDlBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow transition">
+                            💾 Lưu & Chạy Thử Link Tải
+                        </button>
+                        <button type="button" id="s46OwnerCopyConstBtn" class="px-4 py-2 rounded-xl bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold transition">
+                            📋 Copy Dòng Code Dán Lên GitHub (Cho Mọi Khách)
+                        </button>
+                    </div>
+                </div>
+            `;
+            campaignView.parentElement.appendChild(section);
+
+            // Gắn sự kiện tương tác cho các nút trên Trang Tải Xuống
+            document.getElementById('s46HeroPrimaryBtn').onclick = () => {
+                if (platform.os === 'android') triggerAndroidPwaInstall();
+                else if (platform.os === 'ios') triggerIosPwaGuide();
+                else triggerWindowsAppDownload();
+            };
+            document.getElementById('s46HeroCopyShareBtn').onclick = () => {
+                copyTextFallback(shareUrl, '🔗 Đã copy đường link tải & mở App gửi cho khách hàng!');
+            };
+            document.getElementById('s46CardWinDownloadBtn').onclick = triggerWindowsAppDownload;
+            document.getElementById('s46CardWinCopyBtn').onclick = () => {
+                const u = (downloadCfg.windowsUrl || '').trim();
+                if (!u) {
+                    safeToast('Chưa có link tải file .EXE! Hãy gắn link Google Drive vào ô Cấu Hình Chủ Tool bên dưới trước.', 'warning');
+                    return;
                 }
-            );
-            const data = await res.json();
-            const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-            const cleanLines = txt
-                .split(/\r?\n/)
-                .map(l => l.replace(/^[\d\-\*\•\.]+\s*/, '').trim())
-                .filter(Boolean)
-                .slice(0, 5);
+                copyTextFallback(normalizeDownloadLink(u), '📋 Đã copy link tải file Windows (.EXE)!');
+            };
+            document.getElementById('s46CardAndroidBtn').onclick = triggerAndroidPwaInstall;
+            document.getElementById('s46CardAndroidGuideBtn').onclick = () => {
+                switchDownloadGuideTab('android');
+                document.getElementById('s46InstallGuideCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            };
+            document.getElementById('s46CardIosBtn').onclick = triggerIosPwaGuide;
+            document.getElementById('s46CardCopyMobileBtn').onclick = () => {
+                copyTextFallback(shareUrl, '🔗 Đã copy link mở trên Safari iPhone!');
+            };
 
-            if (!cleanLines.length) throw new Error(data?.error?.message || 'AI không trả về kết quả.');
-            const ta = document.getElementById('s45SeedCommentsInput');
-            if (ta) {
-                ta.value = cleanLines.join('\n');
-                readAutoSeedInputsToConfig();
-            }
-            safeToast('✨ AI đã tạo xong 5 mẫu bình luận Seeding xoay vòng tự nhiên!', 'success');
-        } catch (err) {
-            safeToast('Lỗi gọi Gemini AI: ' + err.message, 'error');
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = oldTxt;
-            }
+            document.getElementById('s46GuideTabBtn_windows').onclick = () => switchDownloadGuideTab('windows');
+            document.getElementById('s46GuideTabBtn_android').onclick = () => switchDownloadGuideTab('android');
+            document.getElementById('s46GuideTabBtn_ios').onclick = () => switchDownloadGuideTab('ios');
+
+            // Khởi tạo giá trị cho khu vực Chủ Tool
+            const urlInp = document.getElementById('s46OwnerWinUrlInput');
+            const verInp = document.getElementById('s46OwnerWinVerInput');
+            const sizeInp = document.getElementById('s46OwnerWinSizeInput');
+            if (urlInp) urlInp.value = downloadCfg.windowsUrl || '';
+            if (verInp) verInp.value = downloadCfg.versionLabel || defaultDownloadCfg.versionLabel;
+            if (sizeInp) sizeInp.value = downloadCfg.fileSizeLabel || defaultDownloadCfg.fileSizeLabel;
+
+            document.getElementById('s46OwnerSaveDlBtn').onclick = () => {
+                downloadCfg.windowsUrl = (urlInp?.value || '').trim();
+                downloadCfg.versionLabel = (verInp?.value || '').trim() || defaultDownloadCfg.versionLabel;
+                downloadCfg.fileSizeLabel = (sizeInp?.value || '').trim() || defaultDownloadCfg.fileSizeLabel;
+                saveDownloadConfig(downloadCfg);
+                refreshDownloadCenterDynamicUI();
+                safeToast('✅ Đã lưu link tải file Windows! Bạn có thể bấm nút "⬇️ Tải Ngay Cho Windows" để kiểm tra.', 'success');
+            };
+
+            document.getElementById('s46OwnerCopyConstBtn').onclick = () => {
+                const u = (urlInp?.value || downloadCfg.windowsUrl || '').trim();
+                if (!u) {
+                    safeToast('Hãy dán link Google Drive vào ô trên trước khi bấm Copy!', 'warning');
+                    return;
+                }
+                const line = `    const DEFAULT_WINDOWS_DOWNLOAD_URL = '${u.replace(/'/g, "\\'")}';`;
+                copyTextFallback(line, '📋 Đã copy dòng code! Dán đè vào dòng 20 của tệp patch_v4_3.js trên GitHub để mọi khách hàng đều tải được.');
+            };
+
+            switchDownloadGuideTab(platform.os === 'android' ? 'android' : platform.os === 'ios' ? 'ios' : 'windows');
+            refreshDownloadCenterDynamicUI();
         }
     }
 
@@ -1071,24 +880,35 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
         const origSwitch = window.switchSaaSView;
         window.switchSaaSView = function patchedSwitchSaaSView(viewName) {
             const seedSection = document.getElementById('view-auto-seeding');
-            if (viewName === 'auto-seeding') {
+            const dlSection = document.getElementById('view-download-center');
+
+            if (viewName === 'auto-seeding' || viewName === 'download-center') {
                 document.querySelectorAll('.saas-view, [id^="view-"]').forEach(sec => sec.classList.add('hidden'));
                 document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('nav-item-active'));
-                const navBtn = document.querySelector('[data-nav="auto-seeding"]');
+                const navBtn = document.querySelector(`[data-nav="${viewName}"]`);
                 if (navBtn) navBtn.classList.add('nav-item-active');
-                if (seedSection) seedSection.classList.remove('hidden');
 
                 const titleEl = document.getElementById('pageHeaderTitle') || document.querySelector('header h2');
                 const subEl = document.getElementById('pageHeaderSubtitle') || document.querySelector('header h2 + p');
-                if (titleEl) titleEl.textContent = 'Seeding Bài Viết Trong Nhóm';
-                if (subEl) subEl.textContent = 'Gắn link nhóm/bài viết, link sản phẩm đính kèm, ảnh/video & tự động thả bình luận theo lịch';
+
+                if (viewName === 'auto-seeding') {
+                    if (seedSection) seedSection.classList.remove('hidden');
+                    if (titleEl) titleEl.textContent = 'Seeding Bài Viết Trong Nhóm';
+                    if (subEl) subEl.textContent = 'Gắn link nhóm/bài viết, link sản phẩm đính kèm, ảnh/video & tự động thả bình luận theo lịch';
+                    refreshAutoSeedHistory();
+                } else {
+                    if (dlSection) dlSection.classList.remove('hidden');
+                    if (titleEl) titleEl.textContent = 'Trung Tâm Tải App (PC & Điện Thoại)';
+                    if (subEl) subEl.textContent = 'Tải bản cài đặt Windows (.EXE) tự động 100% hoặc cài App ra màn hình chính Android / iPhone';
+                    refreshDownloadCenterDynamicUI();
+                }
 
                 if (typeof window.toggleMobileSidebar === 'function') window.toggleMobileSidebar(false);
-                refreshAutoSeedHistory();
                 return;
             }
 
             if (seedSection) seedSection.classList.add('hidden');
+            if (dlSection) dlSection.classList.add('hidden');
             if (typeof origSwitch === 'function') {
                 return origSwitch(viewName);
             }
@@ -1376,7 +1196,7 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
 
     function injectStage3UI() {
         const sidebarVer = document.querySelector('#appSidebar .bg-emerald-500\\/20');
-        if (sidebarVer) sidebarVer.textContent = 'SAAS PRO v4.5 EXE';
+        if (sidebarVer) sidebarVer.textContent = 'SAAS PRO v4.6 EXE';
 
         const campaignView = document.getElementById('view-campaign');
         if (campaignView && !document.getElementById('s3CampaignTopBar')) {
@@ -1411,6 +1231,9 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
                         <button type="button" id="s3TopOpenSeedingBtn" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 font-bold transition">
                             💬 Seeding Bài Nhóm
                         </button>
+                        <button type="button" id="s3TopOpenDownloadBtn" class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-400/40 font-bold transition">
+                            ⬇️ Tải App
+                        </button>
                         <button type="button" onclick="window.switchSaaSView && window.switchSaaSView('settings')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40 font-bold transition">
                             ⚙️ Telegram & Đa Nick
                         </button>
@@ -1421,6 +1244,7 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
 
             document.getElementById('s3ResetSafetyBtn').onclick = resetSafetyBrakeState;
             document.getElementById('s3TopOpenSeedingBtn').onclick = () => window.switchSaaSView && window.switchSaaSView('auto-seeding');
+            document.getElementById('s3TopOpenDownloadBtn').onclick = () => window.switchSaaSView && window.switchSaaSView('download-center');
             document.getElementById('s3QuickProfileSelect').onchange = (e) => {
                 switchActiveFacebookProfile(e.target.value, false);
             };
@@ -1536,18 +1360,20 @@ CHỈ TRẢ VỀ ĐÚNG 5 DÒNG (mỗi dòng 1 bình luận, không đánh số 
         updateCampaignProfileBar();
         updatePacingStatusPill();
         injectAutoSeedingModuleUI();
+        injectDownloadCenterUI();
     }
 
     function bootstrapStage3() {
         try {
+            initMobilePWASupport();
             installBridgeFetchInterceptor();
             hookNavigationForAutoSeeding();
             injectStage3UI();
             pushStage3ConfigToAutoPilot(false);
             startSafetyBrakeMonitor();
-            safeLog(`[Bản Vá ${STAGE3_VERSION}] Đã kích hoạt mục "💬 Seeding Bài Nhóm" (Link đính kèm + Ảnh/Video + Lịch giờ) & Đa Nick!`, 'success');
+            safeLog(`[Bản Vá ${STAGE3_VERSION}] Đã kích hoạt Trung Tâm Tải App (PC .EXE + Mobile Android/iPhone + Mã QR) & Seeding Bài Nhóm!`, 'success');
         } catch (err) {
-            console.error('[Stage 3/4.5 Patch Error]', err);
+            console.error('[Stage 3/4.6 Patch Error]', err);
         }
     }
 
