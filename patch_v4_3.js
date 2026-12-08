@@ -18,7 +18,7 @@
     // (Sau khi dán vào giữa 2 dấu nháy đơn, mọi khách hàng bấm Tải Windows sẽ tải được ngay!)
     // Ví dụ: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing'
     // =========================================================================
-    const DEFAULT_WINDOWS_DOWNLOAD_URL = '';
+    const DEFAULT_WINDOWS_DOWNLOAD_URL = 'https://drive.google.com/file/d/10lunODKSJJ1MDATgmm_a630W4_EKL-oH/view?usp=sharing';
     const PUBLIC_WEB_APP_URL = 'https://tommynguyen1557-collab.github.io/fb-autotools-studio/saas_pro_v4.html';
 
     const STAGE3_VERSION = 'v4.6 Download Center';
