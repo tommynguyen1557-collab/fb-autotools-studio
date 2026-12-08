@@ -79,6 +79,731 @@
     };
 
     // =========================================================================
+    // 1. TIỆN ÍCH AN TOÀN, LƯU CẤU HÌNH ĐA NICK & AUTO SEEDING
+    // =========================================================================
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function safeToast(msg, type = 'info') {
+        try {
+            if (typeof window.showToast === 'function') {
+                window.showToast(msg, type);
+                return;
+            }
+        } catch (_) {}
+        console.log(`[Toast:${type}] ${msg}`);
+    }
+
+    function safeLog(msg, type = 'info') {
+        try {
+            if (typeof window.addLog === 'function') {
+                window.addLog(msg, type);
+                return;
+            }
+        } catch (_) {}
+        console.log(`[Log:${type}] ${msg}`);
+    }
+
+    function loadStage3Config() {
+        const clone = JSON.parse(JSON.stringify(defaultConfig));
+        try {
+            const raw = localStorage.getItem(STAGE3_CFG_KEY);
+            if (!raw) return clone;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return clone;
+            return {
+                telegram: { ...clone.telegram, ...(parsed.telegram || {}) },
+                safety: { ...clone.safety, ...(parsed.safety || {}) },
+                profiles: Array.isArray(parsed.profiles) && parsed.profiles.length
+                    ? parsed.profiles
+                    : clone.profiles,
+                activeProfileId: parsed.activeProfileId || clone.activeProfileId
+            };
+        } catch (_) {
+            return clone;
+        }
+    }
+
+    let stage3Cfg = loadStage3Config();
+
+    function saveStage3Config() {
+        try {
+            localStorage.setItem(STAGE3_CFG_KEY, JSON.stringify(stage3Cfg));
+        } catch (_) {}
+    }
+
+    function loadAutoSeedConfig() {
+        const clone = JSON.parse(JSON.stringify(defaultAutoSeedConfig));
+        try {
+            const raw = localStorage.getItem(AUTO_SEED_CFG_KEY);
+            if (!raw) return clone;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return clone;
+            return {
+                ...clone,
+                ...parsed,
+                timeSlots: Array.isArray(parsed.timeSlots) && parsed.timeSlots.length
+                    ? parsed.timeSlots
+                    : clone.timeSlots
+            };
+        } catch (_) {
+            return clone;
+        }
+    }
+
+    let autoSeedCfg = loadAutoSeedConfig();
+
+    function saveAutoSeedConfig() {
+        try {
+            localStorage.setItem(AUTO_SEED_CFG_KEY, JSON.stringify(autoSeedCfg));
+        } catch (_) {}
+    }
+
+    function getCurrentPlanName() {
+        try {
+            const raw = localStorage.getItem('FB_AI_STUDIO_SAAS_V4_SESSION');
+            if (raw) {
+                const s = JSON.parse(raw);
+                if (s && s.isOwner) return 'Owner';
+                if (s && s.plan) return s.plan;
+            }
+        } catch (_) {}
+        return 'Pro';
+    }
+
+    function getMaxProfilesAllowed() {
+        const plan = getCurrentPlanName();
+        return PROFILE_QUOTAS[plan] || PROFILE_QUOTAS.Pro;
+    }
+
+    function getActiveProfileObj() {
+        return stage3Cfg.profiles.find(p => p.id === stage3Cfg.activeProfileId)
+            || stage3Cfg.profiles[0]
+            || defaultConfig.profiles[0];
+    }
+
+    // =========================================================================
+    // 2. CẦU NỐI GIAO TIẾP VỚI AUTO-PILOT (.EXE) & BỘ CHẶN FETCH TỰ ĐỒNG BỘ
+    // =========================================================================
+    async function bridgePostJson(path, payloadObj) {
+        const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payloadObj || {})
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+    }
+
+    async function pushStage3ConfigToAutoPilot(verbose = false) {
+        try {
+            const activeProfile = getActiveProfileObj();
+            const res = await bridgePostJson('/config-stage3', {
+                safety: stage3Cfg.safety,
+                telegram: stage3Cfg.telegram,
+                activeProfile: {
+                    id: activeProfile.id,
+                    name: activeProfile.name
+                }
+            });
+            if (verbose) {
+                safeToast(
+                    res.ok
+                        ? '✅ Đã lưu và đồng bộ cấu hình Đa Nick / Phanh An Toàn sang Auto-Pilot!'
+                        : 'Đã lưu cấu hình trên Web (Auto-Pilot chưa phản hồi).',
+                    res.ok ? 'success' : 'warning'
+                );
+            }
+            return res.ok;
+        } catch (_) {
+            if (verbose) {
+                safeToast('Đã lưu cấu hình trên Web! Mở file AI_FB_AutoPilot_Pro.exe để tự đồng bộ.', 'info');
+            }
+            return false;
+        }
+    }
+
+    function installBridgeFetchInterceptor() {
+        if (window.__s3FetchIntercepted) return;
+        window.__s3FetchIntercepted = true;
+
+        window.fetch = async function patchedStage3Fetch(input, init) {
+            try {
+                const urlStr = typeof input === 'string' ? input : (input && input.url) || '';
+                if (urlStr.startsWith(ROBOT_BRIDGE_ORIGIN)) {
+                    const activeProf = getActiveProfileObj();
+                    if (urlStr.includes('/post') && init && init.body instanceof FormData) {
+                        if (!init.body.has('profile_id')) init.body.append('profile_id', activeProf.id);
+                        if (!init.body.has('safety_config')) init.body.append('safety_config', JSON.stringify(stage3Cfg.safety));
+                        if (!init.body.has('telegram_config')) init.body.append('telegram_config', JSON.stringify(stage3Cfg.telegram));
+                    } else if (urlStr.includes('/comment') && init && typeof init.body === 'string') {
+                        try {
+                            const parsed = JSON.parse(init.body);
+                            parsed.profile_id = parsed.profile_id || activeProf.id;
+                            parsed.safety_config = stage3Cfg.safety;
+                            parsed.telegram_config = stage3Cfg.telegram;
+                            init = { ...init, body: JSON.stringify(parsed) };
+                        } catch (_) {}
+                    }
+                }
+            } catch (_) {}
+            return nativeFetch(input, init);
+        };
+    }
+
+    // =========================================================================
+    // 3. QUẢN LÝ ĐA HỒ SƠ NICK FACEBOOK & TELEGRAM BOT
+    // =========================================================================
+    async function addNewFacebookProfile() {
+        const nameEl = document.getElementById('s3NewProfileName');
+        const urlEl = document.getElementById('s3NewProfileUrl');
+        const noteEl = document.getElementById('s3NewProfileNote');
+        const name = (nameEl?.value || '').trim();
+        if (!name) {
+            safeToast('Vui lòng nhập tên gợi nhớ cho nick Facebook mới!', 'warning');
+            return;
+        }
+
+        const maxAllowed = getMaxProfilesAllowed();
+        if (stage3Cfg.profiles.length >= maxAllowed) {
+            safeToast(`🔒 Gói ${getCurrentPlanName()} cho phép tối đa ${maxAllowed} nick Facebook. Liên hệ nâng cấp gói cao hơn!`, 'warning');
+            return;
+        }
+
+        const id = 'profile_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        stage3Cfg.profiles.push({
+            id,
+            name,
+            fbUrl: (urlEl?.value || '').trim() || 'https://www.facebook.com',
+            note: (noteEl?.value || '').trim() || 'Hồ sơ độc lập'
+        });
+        saveStage3Config();
+
+        if (nameEl) nameEl.value = '';
+        if (urlEl) urlEl.value = '';
+        if (noteEl) noteEl.value = '';
+
+        renderProfilesManagerUI();
+        updateCampaignProfileBar();
+        safeToast(`✅ Đã thêm hồ sơ "${name}"! Bấm "Chuyển Nick" để mở Chrome sạch cho nick này.`, 'success');
+    }
+
+    async function switchActiveFacebookProfile(profileId, openChromeNow = true) {
+        const prof = stage3Cfg.profiles.find(p => p.id === profileId);
+        if (!prof) return;
+
+        stage3Cfg.activeProfileId = prof.id;
+        saveStage3Config();
+        renderProfilesManagerUI();
+        updateCampaignProfileBar();
+
+        if (!openChromeNow) {
+            await pushStage3ConfigToAutoPilot(false);
+            safeToast(`Đã chọn hồ sơ "${prof.name}".`, 'info');
+            return;
+        }
+
+        try {
+            const res = await bridgePostJson('/switch-profile', {
+                profileId: prof.id,
+                profileName: prof.name,
+                fbUrl: prof.fbUrl || 'https://www.facebook.com'
+            });
+            if (res.ok) {
+                safeToast(`🚀 Đang mở Chrome sạch cho "${prof.name}"!`, 'success');
+            } else {
+                safeToast('Không mở được Chrome — hãy kiểm tra Auto-Pilot (.exe) đã bật chưa!', 'warning');
+            }
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe) để mở Chrome cho nick này!', 'warning');
+        }
+    }
+
+    function deleteFacebookProfile(profileId) {
+        if (stage3Cfg.profiles.length <= 1) {
+            safeToast('Cần giữ lại ít nhất 1 hồ sơ nick Facebook mặc định!', 'warning');
+            return;
+        }
+        const doDelete = () => {
+            stage3Cfg.profiles = stage3Cfg.profiles.filter(p => p.id !== profileId);
+            if (stage3Cfg.activeProfileId === profileId) {
+                stage3Cfg.activeProfileId = stage3Cfg.profiles[0].id;
+            }
+            saveStage3Config();
+            renderProfilesManagerUI();
+            updateCampaignProfileBar();
+            safeToast('🗑️ Đã xóa hồ sơ nick Facebook khỏi danh sách.', 'info');
+        };
+        if (typeof window.openConfirmModal === 'function') {
+            window.openConfirmModal('Xóa hồ sơ nick Facebook này khỏi danh sách quản lý?', doDelete);
+        } else {
+            doDelete();
+        }
+    }
+
+    async function testTelegramConnection() {
+        readStage3InputsToConfig();
+        const { botToken, chatId } = stage3Cfg.telegram;
+        if (!botToken || !chatId) {
+            safeToast('Vui lòng nhập đầy đủ Telegram Bot Token và Chat ID trước khi Test!', 'warning');
+            return;
+        }
+        try {
+            const res = await bridgePostJson('/telegram-send', {
+                botToken,
+                chatId,
+                text: `✅ <b>AI FB GROUP STUDIO PRO — KẾT NỐI TELEGRAM THÀNH CÔNG!</b>\n• Phiên bản: ${STAGE3_VERSION}`
+            });
+            if (res.ok && res.data?.ok) {
+                safeToast('📩 Đã gửi tin nhắn Test thành công về Telegram của bạn!', 'success');
+            } else {
+                safeToast(`Lỗi gửi Telegram: ${res.data?.reason || 'Kiểm tra lại Bot Token / Chat ID hoặc bấm Start với Bot!'}`, 'error');
+            }
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe) để gửi thử Telegram!', 'warning');
+        }
+    }
+
+    // =========================================================================
+    // 4. GIÁM SÁT PHANH AN TOÀN CHỐNG CHECKPOINT (SAFETY BRAKE MONITOR)
+    // =========================================================================
+    let safetyPollTimer = null;
+
+    async function checkSafetyBrakeStatus() {
+        try {
+            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/safety-status`, { method: 'GET' });
+            if (!res.ok) return;
+            const data = await res.json().catch(() => ({}));
+            const banner = document.getElementById('s3SafetyAlertBanner');
+            const textEl = document.getElementById('s3SafetyAlertText');
+            if (!banner) return;
+
+            if (data && data.safetyTripped) {
+                banner.classList.remove('hidden');
+                if (textEl) textEl.textContent = data.reason || 'Facebook yêu cầu xác minh bảo mật — Auto-Pilot đã tự dừng để bảo vệ nick.';
+                if (typeof window.stopCampaign === 'function' && window.state && window.state.isRunning) {
+                    window.stopCampaign();
+                }
+            } else {
+                banner.classList.add('hidden');
+            }
+        } catch (_) {}
+    }
+
+    function startSafetyBrakeMonitor() {
+        if (safetyPollTimer) clearInterval(safetyPollTimer);
+        safetyPollTimer = setInterval(checkSafetyBrakeStatus, SAFETY_POLL_MS);
+    }
+
+    async function resetSafetyBrakeState() {
+        try {
+            const res = await bridgePostJson('/safety-reset', {});
+            if (res.ok) {
+                const banner = document.getElementById('s3SafetyAlertBanner');
+                if (banner) banner.classList.add('hidden');
+                safeToast('✅ Đã gỡ Phanh An Toàn — bạn có thể tiếp tục chạy chiến dịch!', 'success');
+            }
+        } catch (_) {
+            safeToast('Không thể kết nối Auto-Pilot để gỡ phanh!', 'warning');
+        }
+    }
+
+    // =========================================================================
+    // 5A. ĐỘNG CƠ LỊCH & XỬ LÝ MỤC "💬 SEEDING BÀI NHÓM" (LINK + ẢNH/VIDEO)
+    // =========================================================================
+    const autoSeedRuntime = {
+        isRunning: false,
+        mediaFiles: [], // { file, name, type, previewUrl }
+        secondsRemaining: 900,
+        cycleCount: 0,
+        lastSlotTriggeredKey: '',
+        tickTimer: null,
+        historyPollTimer: null
+    };
+
+    function formatMMSS(totalSec) {
+        const s = Math.max(0, Math.floor(totalSec));
+        const m = String(Math.floor(s / 60)).padStart(2, '0');
+        const r = String(s % 60).padStart(2, '0');
+        return `${m}:${r}`;
+    }
+
+    function parseLineList(raw) {
+        return String(raw || '')
+            .split(/\r?\n/)
+            .map(l => l.trim())
+            .filter(Boolean);
+    }
+
+    function readAutoSeedInputsToConfig() {
+        const g = (id) => document.getElementById(id);
+        if (g('s45SeedLinksInput')) autoSeedCfg.linksText = g('s45SeedLinksInput').value;
+        if (g('s45AttachLinksInput')) autoSeedCfg.attachLinksText = g('s45AttachLinksInput').value;
+        if (g('s45AttachLinkPrefixInput')) autoSeedCfg.attachLinkPrefix = g('s45AttachLinkPrefixInput').value;
+        if (g('s45SeedCommentsInput')) autoSeedCfg.commentsText = g('s45SeedCommentsInput').value;
+        if (g('s45PostsPerGroupInput')) autoSeedCfg.postsPerGroup = Math.max(1, Math.min(20, parseInt(g('s45PostsPerGroupInput').value, 10) || 2));
+        if (g('s45DelayMinInput')) autoSeedCfg.delayMinSec = Math.max(8, Math.min(600, parseInt(g('s45DelayMinInput').value, 10) || 20));
+        if (g('s45DelayMaxInput')) autoSeedCfg.delayMaxSec = Math.max(autoSeedCfg.delayMinSec + 5, Math.min(900, parseInt(g('s45DelayMaxInput').value, 10) || 45));
+        if (g('s45SkipCommentedToggle')) autoSeedCfg.skipCommented = Boolean(g('s45SkipCommentedToggle').checked);
+        if (g('s45IntervalMinInput')) autoSeedCfg.intervalMinutes = Math.max(1, Math.min(1440, parseInt(g('s45IntervalMinInput').value, 10) || 15));
+        saveAutoSeedConfig();
+    }
+
+    function renderAutoSeedMediaGrid() {
+        const grid = document.getElementById('s45MediaPreviewGrid');
+        const badge = document.getElementById('s45MediaBadge');
+        const clearBtn = document.getElementById('s45ClearMediaBtn');
+        const list = autoSeedRuntime.mediaFiles;
+
+        if (badge) badge.textContent = `${list.length}/6 tệp`;
+        if (clearBtn) clearBtn.classList.toggle('hidden', list.length === 0);
+        if (!grid) return;
+
+        if (!list.length) {
+            grid.classList.add('hidden');
+            grid.innerHTML = '';
+            return;
+        }
+        grid.classList.remove('hidden');
+        grid.innerHTML = '';
+
+        list.forEach((item, idx) => {
+            const isVideo = (item.type || '').startsWith('video/');
+            const card = document.createElement('div');
+            card.className = 'relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-900';
+            card.innerHTML = isVideo
+                ? `<video src="${item.previewUrl}" class="w-full h-full object-cover" muted></video>
+                   <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold">🎬 VID</span>`
+                : `<img src="${item.previewUrl}" alt="Media ${idx + 1}" class="w-full h-full object-cover">
+                   <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/80 text-white text-[9px] font-bold">#${idx + 1}</span>`;
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow';
+            delBtn.textContent = '×';
+            delBtn.onclick = () => {
+                URL.revokeObjectURL(item.previewUrl);
+                autoSeedRuntime.mediaFiles.splice(idx, 1);
+                renderAutoSeedMediaGrid();
+            };
+            card.appendChild(delBtn);
+            grid.appendChild(card);
+        });
+    }
+
+    function handleAutoSeedMediaUpload(e) {
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const remain = 6 - autoSeedRuntime.mediaFiles.length;
+        if (remain <= 0) {
+            safeToast('Đã đạt giới hạn tối đa 6 tệp Ảnh / Video!', 'warning');
+            e.target.value = '';
+            return;
+        }
+        files.slice(0, remain).forEach(file => {
+            autoSeedRuntime.mediaFiles.push({
+                file,
+                name: file.name,
+                type: file.type || '',
+                previewUrl: URL.createObjectURL(file)
+            });
+        });
+        renderAutoSeedMediaGrid();
+        e.target.value = '';
+    }
+
+    function clearAllAutoSeedMedia() {
+        autoSeedRuntime.mediaFiles.forEach(item => {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        });
+        autoSeedRuntime.mediaFiles = [];
+        renderAutoSeedMediaGrid();
+    }
+
+    function setAutoSeedScheduleMode(mode) {
+        autoSeedCfg.scheduleMode = mode === 'slots' ? 'slots' : 'interval';
+        saveAutoSeedConfig();
+        const intBtn = document.getElementById('s45ModeIntervalBtn');
+        const slotBtn = document.getElementById('s45ModeSlotsBtn');
+        const intBox = document.getElementById('s45IntervalConfigBox');
+        const slotBox = document.getElementById('s45SlotsConfigBox');
+
+        if (intBtn) {
+            intBtn.className = autoSeedCfg.scheduleMode === 'interval'
+                ? 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-blue-600 text-white shadow-sm transition'
+                : 'flex-1 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+        }
+        if (slotBtn) {
+            slotBtn.className = autoSeedCfg.scheduleMode === 'slots'
+                ? 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition'
+                : 'flex-1 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+        }
+        if (intBox) intBox.classList.toggle('hidden', autoSeedCfg.scheduleMode !== 'interval');
+        if (slotBox) slotBox.classList.toggle('hidden', autoSeedCfg.scheduleMode !== 'slots');
+        updateAutoSeedCountdownDisplay();
+    }
+
+    function renderAutoSeedTimeSlots() {
+        const wrap = document.getElementById('s45TimeSlotsChips');
+        if (!wrap) return;
+        wrap.innerHTML = '';
+        autoSeedCfg.timeSlots.sort().forEach((slot, idx) => {
+            const chip = document.createElement('span');
+            chip.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white border border-indigo-200 text-indigo-800 text-xs font-extrabold shadow-xs';
+            chip.innerHTML = `<span>⏰ ${escapeHtml(slot)}</span><button type="button" class="text-rose-500 hover:text-rose-700 font-black">×</button>`;
+            chip.querySelector('button').onclick = () => {
+                autoSeedCfg.timeSlots.splice(idx, 1);
+                saveAutoSeedConfig();
+                renderAutoSeedTimeSlots();
+                updateAutoSeedCountdownDisplay();
+            };
+            wrap.appendChild(chip);
+        });
+    }
+
+    function addAutoSeedTimeSlot() {
+        const inp = document.getElementById('s45AddSlotInput');
+        const val = (inp?.value || '').trim();
+        if (!val) {
+            safeToast('Vui lòng chọn khung giờ trước khi bấm Thêm!', 'warning');
+            return;
+        }
+        if (!autoSeedCfg.timeSlots.includes(val)) {
+            autoSeedCfg.timeSlots.push(val);
+            saveAutoSeedConfig();
+            renderAutoSeedTimeSlots();
+            updateAutoSeedCountdownDisplay();
+        }
+    }
+
+    function updateAutoSeedControlButtons() {
+        const startBtn = document.getElementById('s45StartSeedBtn');
+        const stopBtn = document.getElementById('s45StopSeedBtn');
+        const liveDot = document.getElementById('s45SidebarSeedLiveDot');
+        if (startBtn) startBtn.classList.toggle('hidden', autoSeedRuntime.isRunning);
+        if (stopBtn) stopBtn.classList.toggle('hidden', !autoSeedRuntime.isRunning);
+        if (liveDot) liveDot.classList.toggle('hidden', !autoSeedRuntime.isRunning);
+    }
+
+    function updateAutoSeedCountdownDisplay() {
+        const disp = document.getElementById('s45CountdownDisplay');
+        const sub = document.getElementById('s45CountdownSubtext');
+        const cyc = document.getElementById('s45CycleCountDisplay');
+        if (cyc) cyc.textContent = `#${autoSeedRuntime.cycleCount}`;
+        if (!disp || !sub) return;
+
+        if (autoSeedCfg.scheduleMode === 'slots') {
+            disp.textContent = autoSeedCfg.timeSlots.length ? `${autoSeedCfg.timeSlots.length} khung giờ` : '--:--';
+            sub.textContent = autoSeedRuntime.isRunning
+                ? `Đang canh giờ: ${autoSeedCfg.timeSlots.join(', ')}`
+                : 'Chờ bật lịch khung giờ';
+        } else {
+            const sec = autoSeedRuntime.isRunning
+                ? autoSeedRuntime.secondsRemaining
+                : (autoSeedCfg.intervalMinutes || 15) * 60;
+            disp.textContent = formatMMSS(sec);
+            sub.textContent = autoSeedRuntime.isRunning
+                ? `Tự lặp lại mỗi ${autoSeedCfg.intervalMinutes} phút`
+                : 'Chờ bật lịch';
+        }
+    }
+
+    async function dispatchAutoSeedBatch(triggerLabel = 'Theo lịch') {
+        readAutoSeedInputsToConfig();
+        const links = parseLineList(autoSeedCfg.linksText).filter(u => /^https?:\/\//i.test(u));
+        const attachLinks = parseLineList(autoSeedCfg.attachLinksText).filter(u => /^https?:\/\//i.test(u));
+        const comments = parseLineList(autoSeedCfg.commentsText);
+
+        if (!links.length) {
+            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Link Bài Viết ở Mục A!', 'warning');
+            return false;
+        }
+        if (!comments.length && !attachLinks.length && !autoSeedRuntime.mediaFiles.length) {
+            safeToast('Vui lòng nhập ít nhất 1 Link đính kèm, mẫu bình luận hoặc chọn Ảnh/Video!', 'warning');
+            return false;
+        }
+
+        const fd = new FormData();
+        fd.append('links', JSON.stringify(links));
+        fd.append('attach_links', JSON.stringify(attachLinks));
+        fd.append('attach_link_prefix', autoSeedCfg.attachLinkPrefix || '');
+        fd.append('comments', JSON.stringify(comments));
+        fd.append('posts_per_group', String(autoSeedCfg.postsPerGroup || 2));
+        fd.append('delay_min', String(autoSeedCfg.delayMinSec || 20));
+        fd.append('delay_max', String(autoSeedCfg.delayMaxSec || 45));
+        fd.append('skip_commented', String(Boolean(autoSeedCfg.skipCommented)));
+        fd.append('profile_id', getActiveProfileObj().id);
+        fd.append('trigger_label', triggerLabel);
+
+        autoSeedRuntime.mediaFiles.forEach((m, idx) => {
+            if (m.file) fd.append('media', m.file, m.name || `seed_media_${idx + 1}`);
+        });
+
+        try {
+            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/auto-seed-group`, {
+                method: 'POST',
+                body: fd
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                safeToast(`Lỗi gửi lệnh Seeding: ${data.error || 'Auto-Pilot từ chối yêu cầu'}`, 'error');
+                return false;
+            }
+            autoSeedRuntime.cycleCount += 1;
+            updateAutoSeedCountdownDisplay();
+            safeToast(`🚀 Đã gửi lượt Seeding (${triggerLabel}) cho ${links.length} mục tiêu sang Auto-Pilot!`, 'success');
+            safeLog(`[Seeding Bài Nhóm] Đã gửi lượt #${autoSeedRuntime.cycleCount} (${links.length} link nhóm/bài, ${attachLinks.length} link đính kèm, ${autoSeedRuntime.mediaFiles.length} ảnh/video).`, 'success');
+            setTimeout(refreshAutoSeedHistory, 2500);
+            return true;
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe)! Hãy mở phần mềm AI_FB_AutoPilot_Pro.exe trước.', 'warning');
+            return false;
+        }
+    }
+
+    async function startAutoSeedScheduler() {
+        readAutoSeedInputsToConfig();
+        const links = parseLineList(autoSeedCfg.linksText).filter(u => /^https?:\/\//i.test(u));
+        if (!links.length) {
+            safeToast('Vui lòng dán ít nhất 1 Link Nhóm hoặc Link Bài Viết ở Mục A trước!', 'warning');
+            return;
+        }
+        if (autoSeedCfg.scheduleMode === 'slots' && !autoSeedCfg.timeSlots.length) {
+            safeToast('Vui lòng thêm ít nhất 1 khung giờ chạy trong ngày!', 'warning');
+            return;
+        }
+
+        autoSeedRuntime.isRunning = true;
+        autoSeedRuntime.secondsRemaining = (autoSeedCfg.intervalMinutes || 15) * 60;
+        updateAutoSeedControlButtons();
+        updateAutoSeedCountdownDisplay();
+
+        if (autoSeedCfg.scheduleMode === 'interval') {
+            await dispatchAutoSeedBatch('Lượt khởi chạy');
+        } else {
+            safeToast(`⏰ Đã bật lịch Seeding theo khung giờ: ${autoSeedCfg.timeSlots.join(', ')}`, 'success');
+        }
+
+        if (autoSeedRuntime.tickTimer) clearInterval(autoSeedRuntime.tickTimer);
+        autoSeedRuntime.tickTimer = setInterval(async () => {
+            if (!autoSeedRuntime.isRunning) return;
+
+            if (autoSeedCfg.scheduleMode === 'interval') {
+                autoSeedRuntime.secondsRemaining -= 1;
+                if (autoSeedRuntime.secondsRemaining <= 0) {
+                    autoSeedRuntime.secondsRemaining = (autoSeedCfg.intervalMinutes || 15) * 60;
+                    await dispatchAutoSeedBatch(`Chu kỳ ${autoSeedCfg.intervalMinutes} phút`);
+                }
+                updateAutoSeedCountdownDisplay();
+            } else {
+                const now = new Date();
+                const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                const dayKey = `${now.toISOString().slice(0, 10)}_${hhmm}`;
+                if (autoSeedCfg.timeSlots.includes(hhmm) && autoSeedRuntime.lastSlotTriggeredKey !== dayKey) {
+                    autoSeedRuntime.lastSlotTriggeredKey = dayKey;
+                    await dispatchAutoSeedBatch(`Khung giờ ${hhmm}`);
+                }
+            }
+        }, 1000);
+    }
+
+    async function stopAutoSeedScheduler(notify = true) {
+        autoSeedRuntime.isRunning = false;
+        if (autoSeedRuntime.tickTimer) {
+            clearInterval(autoSeedRuntime.tickTimer);
+            autoSeedRuntime.tickTimer = null;
+        }
+        updateAutoSeedControlButtons();
+        updateAutoSeedCountdownDisplay();
+        try {
+            await bridgePostJson('/seed-stop', {});
+        } catch (_) {}
+        if (notify) safeToast('⏹️ Đã dừng lịch Tự Động Seeding Bài Nhóm.', 'info');
+    }
+
+    async function refreshAutoSeedHistory() {
+        try {
+            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/seed-history`, { method: 'GET' });
+            if (!res.ok) return;
+            const data = await res.json().catch(() => ({}));
+            const list = Array.isArray(data.history) ? data.history : [];
+            const totalMem = Number(data.totalSeededCount || 0);
+
+            const totalEl = document.getElementById('s45TotalSeededDisplay');
+            const memEl = document.getElementById('s45MemoryCountLabel');
+            const listEl = document.getElementById('s45HistoryList');
+
+            const okCount = list.filter(x => x.status === 'success').length;
+            if (totalEl) totalEl.textContent = String(okCount);
+            if (memEl) memEl.textContent = `Đã ghi nhớ ${totalMem} bài`;
+            if (!listEl) return;
+
+            if (!list.length) {
+                listEl.innerHTML = '<p class="text-xs text-slate-400 italic text-center py-6">Chưa có lượt seeding bài nhóm nào.</p>';
+                return;
+            }
+
+            listEl.innerHTML = '';
+            list.forEach(item => {
+                const isOk = item.status === 'success';
+                const row = document.createElement('div');
+                row.className = `p-3 rounded-xl border text-xs space-y-1 ${isOk ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50 border-slate-200'}`;
+                row.innerHTML = `
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-extrabold ${isOk ? 'text-emerald-700' : 'text-amber-700'}">${isOk ? '✅ Seeding thành công' : '⏭️ Bỏ qua / Lỗi'}</span>
+                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(item.time || '')}</span>
+                    </div>
+                    ${item.comment ? `<div class="text-slate-700 line-clamp-2 whitespace-pre-wrap">${escapeHtml(item.comment)}</div>` : ''}
+                    ${item.message ? `<div class="text-[11px] text-amber-700">${escapeHtml(item.message)}</div>` : ''}
+                    <div class="flex items-center justify-between gap-2 pt-0.5">
+                        <span class="text-[10px] text-indigo-700 font-bold truncate">${item.mediaName ? '📎 ' + escapeHtml(item.mediaName) : ''}</span>
+                        ${item.postUrl ? `<a href="${escapeHtml(item.postUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-bold text-blue-600 hover:underline shrink-0">🔗 Xem bài viết</a>` : ''}
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+        } catch (_) {}
+    }
+
+    async function clearSeededPostsMemory() {
+        const doReset = async () => {
+            try {
+                await bridgePostJson('/seed-clear-history', {});
+                await refreshAutoSeedHistory();
+                safeToast('🧹 Đã xóa sạch bộ nhớ bài đã seeding!', 'success');
+            } catch (_) {
+                safeToast('Chưa kết nối Auto-Pilot (.exe) để xóa bộ nhớ!', 'warning');
+            }
+        };
+        if (typeof window.openConfirmModal === 'function') {
+            window.openConfirmModal('Xóa bộ nhớ các bài đã từng seeding để cho phép comment lại từ đầu?', doReset);
+        } else {
+            doReset();
+        }
+    }
+
+    function generateAISeedComments() {
+        const samples = [
+            '{Chào cả nhà|Xin chào mọi người}, bên mình đang có mẫu mới cực ưng, ai cần xem chi tiết bấm link bên dưới nhé!',
+            '{Góc chia sẻ nhẹ|Mình để đây cho ai cần}: đợt này đang có ưu đãi tốt lắm, mọi người tham khảo thêm tại link này nha!',
+            'Bài viết hay quá ạ! Ai cần tìm hiểu thêm về dòng sản phẩm này cứ ghé xem mẫu thực tế ở link dưới nhé!',
+            '{Hữu ích quá ạ|Đúng cái nhiều người đang tìm}, tiện đây mình gửi thêm thông tin chi tiết cho cả nhà tham khảo nhé!',
+            'Ai đang quan tâm chủ đề này có thể xem thêm bảng giá & phản hồi thực tế ngay tại đây nha mọi người!'
+        ].join('\n');
+        const ta = document.getElementById('s45SeedCommentsInput');
+        if (ta) {
+            ta.value = samples;
+            readAutoSeedInputsToConfig();
+            safeToast('✨ Đã tạo sẵn 5 mẫu bình luận Seeding xoay vòng {A|B|C} cực tự nhiên!', 'success');
+        }
+    }
+
+    // =========================================================================
     // 5B. TRUNG TÂM TẢI XUỐNG ĐA NỀN TẢNG (WINDOWS .EXE + ANDROID + IOS PWA)
     // =========================================================================
     let deferredPwaPrompt = null;
