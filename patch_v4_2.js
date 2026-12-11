@@ -1,23 +1,15 @@
 /**
  * ============================================================================
  * [DÁN LÊN GITHUB] — TỆP: patch_v4_2.js (nằm cùng thư mục với saas_pro_v4.html)
- * AI FB GROUP STUDIO — BẢN VÁ NÂNG CẤP GIAI ĐOẠN 2 (v4.2 CLOUD SECURITY)
+ * AI FB GROUP STUDIO — BẢN VÁ NÂNG CẤP GIAI ĐOẠN 2 (v4.2.1 CLOUD SECURITY)
  * ----------------------------------------------------------------------------
  * Cơ chế: Bản vá nhẹ (Plug-in Patch) chạy phủ trên bản chính `saas_pro_v4.html`
  * Không làm thay đổi hay ảnh hưởng mã nguồn cốt lõi của bản gốc.
  *
- * Tính năng nâng cấp trong Giai đoạn 2:
- *  1. Kết nối Cloud License Server (Cloudflare Workers + KV) giấu mật khẩu &
- *     khóa ký trên máy chủ (chống soi F12 / chống crack).
- *  2. Khóa theo thiết bị (Device Binding / HWID): Giới hạn 1-5 máy/key.
- *  3. Thu hồi & Gia hạn tức thì từ xa (Heartbeat kiểm tra ngầm mỗi 2 phút).
- *  4. Phân tầng gói cước thương mại thực tế (Starter / Pro / Agency):
- *     - Starter: Tối đa 10 nhóm, 1 máy, chu kỳ phút (khóa Giờ vàng & White-Label).
- *     - Pro:     Tối đa 50 nhóm, 2 máy, mở Khung giờ vàng & Anti-Shadowban.
- *     - Agency:  Không giới hạn nhóm, 5 máy, mở toàn bộ + White-Label riêng.
- *  5. Chế độ Lai (Hybrid): Chạy Cloud 100% khi có URL Server, hoặc tự động
- *     kích hoạt chế độ kiểm thử nội bộ nâng cao (có HWID + Khóa gói + Thu hồi)
- *     khi chưa gắn Cloudflare Worker.
+ * Nâng cấp bản v4.2.1 (Chống tạo nhầm mã Nội bộ):
+ *  - Tự động ghi nhớ phiên Chủ Tool Cloud ngay cả khi tắt mở lại file .EXE.
+ *  - Khi phiên Cloud hết hạn (sang ngày mới), CHẶN tuyệt đối việc tạo nhầm mã
+ *    "💻 Nội bộ" và hiện sẵn khung "Kết nối lại ☁️ Cloud" ngay trong bảng Cấp Quyền.
  * ============================================================================
  */
 (function initStage2CommercialPatch() {
@@ -28,7 +20,7 @@
     // =========================================================================
     const DEFAULT_CLOUD_API_URL = 'https://ngoquocworkersdev.tommynguyen1557.workers.dev';
 
-    const PATCH_VERSION = 'v4.2 Cloud Security';
+    const PATCH_VERSION = 'v4.2.1 Cloud Security';
     const CLOUD_CFG_KEY = 'FB_AI_STAGE2_CLOUD_CFG_V1';
     const DEVICE_SALT_KEY = 'FB_AI_STAGE2_DEVICE_SALT_V1';
     const OWNER_TOKEN_KEY = 'FB_AI_STAGE2_OWNER_CLOUD_TOKEN';
@@ -80,6 +72,31 @@
         heartbeatTimer: null,
         cloudLicensesCache: []
     };
+
+    function getOwnerCloudToken() {
+        try {
+            return (localStorage.getItem(OWNER_TOKEN_KEY) || sessionStorage.getItem(OWNER_TOKEN_KEY) || '').trim();
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function setOwnerCloudToken(token) {
+        const clean = (token || '').trim();
+        try {
+            if (clean) {
+                localStorage.setItem(OWNER_TOKEN_KEY, clean);
+                sessionStorage.setItem(OWNER_TOKEN_KEY, clean);
+            } else {
+                localStorage.removeItem(OWNER_TOKEN_KEY);
+                sessionStorage.removeItem(OWNER_TOKEN_KEY);
+            }
+        } catch (_) {}
+    }
+
+    function clearOwnerCloudToken() {
+        setOwnerCloudToken('');
+    }
 
     // Đồng bộ chính xác tab Đăng nhập / Đăng ký từ bản chính
     if (typeof window.switchAuthTab === 'function') {
@@ -335,12 +352,11 @@
 
     const origLogoutUser = window.logoutUser;
     window.logoutUser = function patchedLogoutUser() {
-        sessionStorage.removeItem(OWNER_TOKEN_KEY);
+        clearOwnerCloudToken();
         if (typeof origLogoutUser === 'function') origLogoutUser();
         refreshPlanBadgeUI();
     };
 
-    // Hiển thị lỗi lên tất cả khung báo lỗi + bật Toast nổi để tránh bị che do trùng form
     function notifyAuthFailure(msg) {
         document.querySelectorAll('#authErrorBox').forEach(box => {
             box.textContent = msg;
@@ -351,7 +367,6 @@
         }
     }
 
-    // Ẩn toàn bộ lớp phủ đăng nhập (xử lý an toàn cả khi file HTML bị dán chồng)
     function hideAllAuthOverlays() {
         document.querySelectorAll('#authGateOverlay').forEach(el => el.classList.add('hidden'));
     }
@@ -475,7 +490,7 @@
         }
     };
 
-    // Đăng nhập Chủ sở hữu qua Cloud Server (đọc chính xác ô mật khẩu trong form đang bấm)
+    // Đăng nhập Chủ sở hữu qua Cloud Server
     const origHandleOwnerLogin = window.handleOwnerLogin;
     window.handleOwnerLogin = async function patchedHandleOwnerLogin(e) {
         e.preventDefault();
@@ -507,7 +522,7 @@
                 }
 
                 if (res.ok && res.data?.ok && res.data?.ownerToken) {
-                    sessionStorage.setItem(OWNER_TOKEN_KEY, res.data.ownerToken);
+                    setOwnerCloudToken(res.data.ownerToken);
                     const ownerTokenHash = await window.hashStringSHA256('CLOUD_MASTER_OWNER');
                     window.unlockAppSession(ownerTokenHash, '👑 Chủ Sở Hữu (Cloud)', true, 'Vĩnh viễn', null);
                     hideAllAuthOverlays();
@@ -574,11 +589,6 @@
     // =========================================================================
     // 6. NÂNG CẤP TRUNG TÂM QUẢN TRỊ CHỦ SỞ HỮU (CLOUD REMOTE CONTROL)
     // =========================================================================
-
-    /**
-     * Quét toàn bộ danh sách khách hàng cũ đã cấp quyền lưu cục bộ trong trình duyệt
-     * (hỗ trợ cả bản cũ index.html lẫn bản saas_pro_v4.html) để chuyển lên Cloud 1-Click.
-     */
     function collectLocalLegacyLicenses() {
         const merged = new Map();
         const addList = (arr) => {
@@ -608,13 +618,10 @@
         return Array.from(merged.values());
     }
 
-    /**
-     * Đẩy toàn bộ khách hàng cũ từ trình duyệt lên máy chủ Cloudflare KV chỉ với 1 bấm.
-     */
     async function migrateLocalLicensesToCloud(triggerBtn = null) {
-        const ownerToken = sessionStorage.getItem(OWNER_TOKEN_KEY) || '';
+        const ownerToken = getOwnerCloudToken();
         if (!getCloudApiUrl() || !ownerToken) {
-            window.showToast('Vui lòng đăng xuất và đăng nhập lại bằng tab 👑 Chủ Tool để đồng bộ Cloud!', 'warning');
+            window.showToast('Vui lòng xác thực lại phiên Chủ Tool Cloud trước khi đồng bộ!', 'warning');
             return;
         }
 
@@ -667,21 +674,97 @@
 
         await loadAndRenderAdminLicenses();
         if (successCount > 0) {
-            window.showToast(`☁️ Đã chuyển thành công ${successCount}/${pendingLocal.length} khách hàng cũ lên Cloudflare Cloud!`, 'success');
+            window.showToast(`☁️ Đã chuyển thành công ${successCount}/${pendingLocal.length} khách hàng lên Cloudflare Cloud! Hãy bấm "📋 Copy Key" mới gửi cho khách.`, 'success');
         } else {
             window.showToast('Không đẩy được dữ liệu lên Cloud. Hãy kiểm tra lại kết nối Worker!', 'error');
         }
     }
     window.migrateLocalLicensesToCloud = migrateLocalLicensesToCloud;
 
-    async function loadAndRenderAdminLicenses() {
-        const cloudUrl = getCloudApiUrl();
-        const ownerToken = sessionStorage.getItem(OWNER_TOKEN_KEY) || '';
+    /**
+     * Khung xác thực nhanh lại phiên Cloud Chủ Tool ngay trong bảng Cấp Quyền
+     * (chống việc âm thầm tụt về chế độ Nội bộ gây tạo sai mã cho khách).
+     */
+    function renderCloudReconnectPrompt(reasonMsg = '') {
         const listEl = document.getElementById('issuedLicensesList');
         const badge = document.getElementById('issuedLicensesCountBadge');
         if (!listEl || !badge) return;
 
-        if (cloudUrl && ownerToken) {
+        badge.textContent = '🔒 Cần mở lại phiên ☁️ Cloud';
+        const localCount = collectLocalLegacyLicenses().length;
+
+        listEl.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-3 text-xs';
+        box.innerHTML = `
+            <div class="space-y-1">
+                <div class="font-extrabold text-rose-900">🔐 Phiên Chủ Tool trên Cloud đã hết hạn (tự làm mới mỗi ngày)</div>
+                <p class="text-[11px] text-rose-800 leading-relaxed">
+                    ${reasonMsg || 'Để tránh tạo nhầm mã Nội bộ khiến khách hàng không đăng nhập được, vui lòng nhập lại Mã Bí Mật Chủ Tool để kết nối lại máy chủ <b>☁️ Cloud</b>:'}
+                </p>
+            </div>
+            <div class="flex items-center gap-2">
+                <input type="password" id="stage2QuickReconnectSecret" placeholder="Nhập Mã Bí Mật Chủ Tool..."
+                    class="flex-1 px-3 py-2 text-xs bg-white border border-rose-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500">
+                <button type="button" id="stage2QuickReconnectBtn"
+                    class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shrink-0 shadow transition">
+                    ☁️ Kết nối Cloud
+                </button>
+            </div>
+            ${localCount > 0 ? `<div class="text-[11px] text-amber-900 bg-amber-100/80 border border-amber-200 rounded-xl px-3 py-2">💡 Đang có <b>${localCount} khách</b> lưu ở máy này — ngay khi kết nối lại Cloud bạn sẽ thấy nút chuyển lên Cloud 1-Click!</div>` : ''}
+        `;
+        listEl.appendChild(box);
+
+        const inputEl = box.querySelector('#stage2QuickReconnectSecret');
+        const btnEl = box.querySelector('#stage2QuickReconnectBtn');
+
+        const doReconnect = async () => {
+            const secret = (inputEl?.value || '').trim();
+            if (!secret) {
+                window.showToast('Vui lòng nhập Mã Bí Mật Chủ Tool!', 'warning');
+                return;
+            }
+            const oldTxt = btnEl.textContent;
+            btnEl.disabled = true;
+            btnEl.textContent = '⏳ Đang xác thực...';
+            try {
+                const res = await cloudFetch('/api/owner/login', 'POST', { secret });
+                if (res.ok && res.data?.ok && res.data?.ownerToken) {
+                    setOwnerCloudToken(res.data.ownerToken);
+                    window.showToast('☁️ Đã kết nối lại phiên Chủ Tool Cloud thành công!', 'success');
+                    await loadAndRenderAdminLicenses();
+                    return;
+                }
+                window.showToast(res.data?.reason || 'Mã Bí Mật Chủ Tool không đúng!', 'error');
+            } catch (err) {
+                window.showToast('Lỗi kết nối Cloud: ' + err.message, 'error');
+            } finally {
+                btnEl.disabled = false;
+                btnEl.textContent = oldTxt;
+            }
+        };
+
+        btnEl.onclick = doReconnect;
+        inputEl.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                doReconnect();
+            }
+        });
+    }
+
+    async function loadAndRenderAdminLicenses() {
+        const cloudUrl = getCloudApiUrl();
+        const ownerToken = getOwnerCloudToken();
+        const listEl = document.getElementById('issuedLicensesList');
+        const badge = document.getElementById('issuedLicensesCountBadge');
+        if (!listEl || !badge) return;
+
+        if (cloudUrl) {
+            if (!ownerToken) {
+                renderCloudReconnectPrompt();
+                return;
+            }
             try {
                 const res = await cloudFetch('/api/owner/licenses', 'GET', null, ownerToken);
                 if (res.ok && res.data?.ok) {
@@ -689,7 +772,17 @@
                     renderEnhancedLicensesList(patchState.cloudLicensesCache, true);
                     return;
                 }
-            } catch (_) {}
+                if (res.status === 401) {
+                    clearOwnerCloudToken();
+                    renderCloudReconnectPrompt('Phiên Chủ Tool đã hết hạn theo ngày. Nhập lại Mã Bí Mật Chủ Tool để tiếp tục quản lý trên ☁️ Cloud:');
+                    return;
+                }
+                renderCloudReconnectPrompt(`Không thể tải danh sách từ Cloud (HTTP ${res.status}). Kiểm tra lại kết nối mạng hoặc bấm kết nối lại:`);
+                return;
+            } catch (err) {
+                renderCloudReconnectPrompt(`Mất kết nối tạm thời tới Cloud Server (${err.message}). Kiểm tra mạng rồi thử kết nối lại:`);
+                return;
+            }
         }
 
         const vault = window.getCoreVault();
@@ -807,9 +900,14 @@
 
     async function handleOwnerLicenseAction(identifier, action, isCloudMode) {
         if (isCloudMode) {
-            const ownerToken = sessionStorage.getItem(OWNER_TOKEN_KEY) || '';
+            const ownerToken = getOwnerCloudToken();
             try {
                 const res = await cloudFetch('/api/owner/licenses/action', 'POST', { identifier, action }, ownerToken);
+                if (res.status === 401) {
+                    clearOwnerCloudToken();
+                    renderCloudReconnectPrompt('Phiên Chủ Tool đã hết hạn — hãy nhập lại Mã Bí Mật Chủ Tool để thực hiện thao tác trên Cloud.');
+                    return;
+                }
                 if (res.ok && res.data?.ok) {
                     window.showToast(`☁️ Đã cập nhật từ xa thành công cho ${identifier}!`, 'success');
                     await loadAndRenderAdminLicenses();
@@ -880,9 +978,14 @@
         }
 
         const cloudUrl = getCloudApiUrl();
-        const ownerToken = sessionStorage.getItem(OWNER_TOKEN_KEY) || '';
+        const ownerToken = getOwnerCloudToken();
 
-        if (cloudUrl && ownerToken) {
+        if (cloudUrl) {
+            if (!ownerToken) {
+                renderCloudReconnectPrompt('Hãy nhập Mã Bí Mật Chủ Tool tại đây để kết nối lại ☁️ Cloud trước khi bấm Cấp Quyền cho khách!');
+                window.showToast('🔒 Phiên Chủ Tool Cloud đã hết hạn — hãy nhập Mã Bí Mật ở khung bên phải để kết nối lại Cloud trước!', 'error');
+                return;
+            }
             try {
                 const res = await cloudFetch('/api/owner/licenses/issue', 'POST', {
                     identifier: rawTarget,
@@ -891,6 +994,13 @@
                     expiryDate: expiryInput,
                     maxDevices
                 }, ownerToken);
+
+                if (res.status === 401) {
+                    clearOwnerCloudToken();
+                    renderCloudReconnectPrompt('Phiên Chủ Tool vừa hết hạn (sang ngày mới). Hãy nhập lại Mã Bí Mật ở đây rồi bấm Cấp Quyền lại!');
+                    window.showToast('🔒 Phiên Chủ Tool Cloud đã hết hạn — vui lòng nhập lại Mã Bí Mật ở khung bên phải!', 'error');
+                    return;
+                }
 
                 if (res.ok && res.data?.ok) {
                     const lic = res.data.license;
