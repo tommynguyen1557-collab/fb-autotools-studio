@@ -1,28 +1,28 @@
 /**
  * ============================================================================
  * [DÁN LÊN GITHUB] — TỆP: patch_v4_3.js (nằm cùng thư mục với saas_pro_v4.html)
- * AI FB GROUP STUDIO — BẢN VÁ ĐẦY ĐỦ v4.6 (ĐA NICK + AUTO SEEDING + TRUNG TÂM TẢI APP PC/MOBILE)
+ * AI FB GROUP STUDIO — BẢN VÁ ĐẦY ĐỦ v4.7 (TỰ CẬP NHẬT DUYỆT BÀI + QUẢN LÝ BÀI & COMMENT)
  * ----------------------------------------------------------------------------
  * Tính năng trọn bộ:
  *  1. Quản lý Đa Hồ Sơ Tài Khoản Facebook (Multi-Profile Chrome Manager).
  *  2. Tích hợp Telegram Bot Báo Cáo & Phanh An Toàn chống Checkpoint.
  *  3. Mục độc lập "💬 Seeding Bài Nhóm" (Gắn Link đính kèm + Ảnh/Video + Lịch giờ).
- *  4. MỚI (v4.6): Trung Tâm Tải App Đa Nền Tảng (Windows .EXE + Android + iPhone PWA + Mã QR).
+ *  4. Trung Tâm Tải App Đa Nền Tảng (Windows .EXE + Android + iPhone PWA + Mã QR).
+ *  5. MỚI (v4.7): Trung Tâm "📋 Quản Lý Bài & Comment" — tự động theo dõi trạng thái
+ *     duyệt bài của Admin, quản lý bình luận riêng từng bài & tự thả comment khi bài duyệt.
  * ============================================================================
  */
 (function initStage3CommercialPatch() {
     'use strict';
 
     // =========================================================================
-    // 🔗 DÁN LINK GOOGLE DRIVE TẢI FILE "AI_FB_AutoPilot_Pro.zip/.exe" VÀO ĐÂY
+    // 🔗 DÁN LINK GOOGLE DRIVE TẢI FILE "AI_FB_AutoPilot_Pro.zip/.rar" VÀO ĐÂY
     // (Sau khi dán vào giữa 2 dấu nháy đơn, mọi khách hàng bấm Tải Windows sẽ tải được ngay!)
-    // Ví dụ: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing'
     // =========================================================================
-    const DEFAULT_WINDOWS_DOWNLOAD_URL = 'https://drive.google.com/file/d/10lunODKSJJ1MDATgmm_a630W4_EKL-oH/view?usp=sharing';
+    const DEFAULT_WINDOWS_DOWNLOAD_URL = '';
     const PUBLIC_WEB_APP_URL = 'https://tommynguyen1557-collab.github.io/fb-autotools-studio/saas_pro_v4.html';
 
-    const STAGE3_VERSION = 'v4.6 Download Center';
-    const STAGE3_CFG_KEY = 'FB_AI_STAGE3_COMMERCIAL_CFG_V1';
+    const STAGE3_VERSION = 'v4.7 Post & Comment Manager';
     const AUTO_SEED_CFG_KEY = 'FB_AI_STAGE45_AUTO_SEED_CFG_V1';
     const DOWNLOAD_CFG_KEY = 'FB_AI_STAGE46_DOWNLOAD_CFG_V1';
     const ROBOT_BRIDGE_ORIGIN = 'http://127.0.0.1:8765';
@@ -942,25 +942,33 @@
             appleIcon.href = iconDataUrl;
             head.appendChild(appleIcon);
 
-            const manifestObj = {
-                name: 'AI FB Group Studio Pro',
-                short_name: 'AI FB Studio',
-                description: 'Công cụ AI tự động đăng bài & Seeding hội nhóm Facebook chuyên nghiệp',
-                start_url: getPublicShareUrl(),
-                display: 'standalone',
-                background_color: '#0f172a',
-                theme_color: '#2563eb',
-                icons: [
-                    { src: iconDataUrl, sizes: '192x192', type: 'image/svg+xml' },
-                    { src: iconDataUrl, sizes: '512x512', type: 'image/svg+xml' }
-                ]
-            };
-            const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
-            const manifestLink = document.createElement('link');
-            manifestLink.id = 's46PwaManifestLink';
-            manifestLink.rel = 'manifest';
-            manifestLink.href = URL.createObjectURL(blob);
-            head.appendChild(manifestLink);
+            // Chỉ gắn Web App Manifest (PWA) khi chạy trên tên miền Web thật (https://)
+            // Tránh cảnh báo "start_url ignored, should be same origin" khi mở qua .EXE (127.0.0.1)
+            const currentHref = (window.location.href || '').split('#')[0];
+            const isLocalOrFile = window.location.protocol === 'file:'
+                || /^https?:\/\/(127\.0\.0\.1|localhost)\b/i.test(currentHref);
+
+            if (!isLocalOrFile && /^https?:\/\//i.test(currentHref)) {
+                const manifestObj = {
+                    name: 'AI FB Group Studio Pro',
+                    short_name: 'AI FB Studio',
+                    description: 'Công cụ AI tự động đăng bài & Seeding hội nhóm Facebook chuyên nghiệp',
+                    start_url: currentHref,
+                    display: 'standalone',
+                    background_color: '#0f172a',
+                    theme_color: '#2563eb',
+                    icons: [
+                        { src: iconDataUrl, sizes: '192x192', type: 'image/svg+xml' },
+                        { src: iconDataUrl, sizes: '512x512', type: 'image/svg+xml' }
+                    ]
+                };
+                const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+                const manifestLink = document.createElement('link');
+                manifestLink.id = 's46PwaManifestLink';
+                manifestLink.rel = 'manifest';
+                manifestLink.href = URL.createObjectURL(blob);
+                head.appendChild(manifestLink);
+            }
 
             window.addEventListener('beforeinstallprompt', (e) => {
                 e.preventDefault();
@@ -1517,6 +1525,655 @@
     }
 
     // =========================================================================
+    // 5C. TRUNG TÂM QUẢN LÝ BÀI ĐĂNG & COMMENT THEO TỪNG BÀI (v4.7 AUTO-APPROVAL)
+    // =========================================================================
+    const postsMgrState = {
+        posts: [],
+        config: { autoCheckEnabled: true, intervalMinutes: 3, lastSweepAt: 0 },
+        stats: { total: 0, published: 0, pending: 0, totalCommentsSent: 0, totalCommentsWaiting: 0 },
+        filter: 'all', // 'all' | 'published' | 'pending_approval' | 'other'
+        searchQuery: '',
+        expandedPostIds: new Set(),
+        editUrlPostIds: new Set(),
+        draftComments: {}, // { postId: string }
+        draftMediaFiles: {}, // { postId: File }
+        knownPostStatuses: {}, // { postId: status } để bắn thông báo ngay khi Admin duyệt bài
+        lastRenderSignature: '',
+        pollTimer: null
+    };
+
+    function formatVNDateTime(ts) {
+        if (!ts) return '--:--';
+        try {
+            const d = new Date(Number(ts));
+            if (isNaN(d.getTime())) return '--:--';
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            const mo = String(d.getMonth() + 1).padStart(2, '0');
+            return `${hh}:${mm} (${dd}/${mo})`;
+        } catch (_) {
+            return '--:--';
+        }
+    }
+
+    function updatePostsManagerSidebarBadge() {
+        const badge = document.getElementById('s47SidebarPendingBadge');
+        if (!badge) return;
+        const pendingCount = Number(postsMgrState.stats.pending || 0);
+        const totalCount = Number(postsMgrState.stats.total || 0);
+        if (pendingCount > 0) {
+            badge.textContent = `⏳ ${pendingCount}`;
+            badge.className = 'px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 border border-amber-400/40 text-[9px] font-extrabold animate-pulse';
+        } else if (totalCount > 0) {
+            badge.textContent = `${totalCount}`;
+            badge.className = 'px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-extrabold';
+        } else {
+            badge.textContent = 'MỚI';
+            badge.className = 'px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[9px] font-extrabold';
+        }
+    }
+
+    function renderPostsManagerKPIs() {
+        const setTxt = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = String(val);
+        };
+        setTxt('s47KpiTotal', postsMgrState.stats.total || 0);
+        setTxt('s47KpiPublished', postsMgrState.stats.published || 0);
+        setTxt('s47KpiPending', postsMgrState.stats.pending || 0);
+        setTxt('s47KpiComments', `${postsMgrState.stats.totalCommentsSent || 0} / ${(postsMgrState.stats.totalCommentsSent || 0) + (postsMgrState.stats.totalCommentsWaiting || 0)}`);
+
+        const toggleEl = document.getElementById('s47AutoCheckToggle');
+        const intervalEl = document.getElementById('s47AutoCheckIntervalSelect');
+        if (toggleEl) toggleEl.checked = Boolean(postsMgrState.config.autoCheckEnabled);
+        if (intervalEl && document.activeElement !== intervalEl) {
+            intervalEl.value = String(postsMgrState.config.intervalMinutes || 3);
+        }
+        updatePostsManagerSidebarBadge();
+    }
+
+    function renderPostsManagerFilterButtons() {
+        ['all', 'published', 'pending_approval', 'other'].forEach(key => {
+            const btn = document.getElementById(`s47FilterBtn_${key}`);
+            if (!btn) return;
+            const active = postsMgrState.filter === key;
+            btn.className = active
+                ? 'px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-900 text-white shadow-sm transition'
+                : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition';
+        });
+    }
+
+    function getStatusBadgeMarkup(post) {
+        const st = post.status || 'queued';
+        if (st === 'published') {
+            return {
+                cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                label: '✅ Admin đã duyệt (Công khai)',
+                cardBorder: 'border-emerald-200'
+            };
+        }
+        if (st === 'pending_approval') {
+            return {
+                cls: 'bg-amber-100 text-amber-900 border-amber-300',
+                label: '⏳ Đang chờ Admin duyệt',
+                cardBorder: 'border-amber-300'
+            };
+        }
+        if (st === 'posting' || st === 'queued') {
+            return {
+                cls: 'bg-blue-100 text-blue-800 border-blue-200',
+                label: '🚀 Đang đăng lên nhóm...',
+                cardBorder: 'border-blue-200'
+            };
+        }
+        if (st === 'declined') {
+            return {
+                cls: 'bg-rose-100 text-rose-800 border-rose-200',
+                label: '⚠️ Không thấy bài (Có thể bị từ chối)',
+                cardBorder: 'border-rose-200'
+            };
+        }
+        return {
+            cls: 'bg-rose-100 text-rose-800 border-rose-200',
+            label: '❌ Lỗi đăng bài',
+            cardBorder: 'border-rose-200'
+        };
+    }
+
+    function getCommentBadgeMarkup(status) {
+        if (status === 'sent') return { cls: 'bg-emerald-100 text-emerald-800', label: '✅ Đã bình luận' };
+        if (status === 'waiting_approval') return { cls: 'bg-amber-100 text-amber-900', label: '⏳ Chờ Admin duyệt bài sẽ tự thả' };
+        if (status === 'queued') return { cls: 'bg-blue-100 text-blue-800', label: '🚀 Đang gửi bình luận...' };
+        return { cls: 'bg-rose-100 text-rose-800', label: '❌ Gửi thất bại' };
+    }
+
+    function renderPostsManagerList(force = false) {
+        const container = document.getElementById('s47PostsManagerList');
+        if (!container) return;
+
+        // Tránh vẽ lại phá mất ô đang gõ khi người dùng đang nhập comment trừ khi ép buộc
+        const activeEl = document.activeElement;
+        if (!force && activeEl && container.contains(activeEl) && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')) {
+            return;
+        }
+
+        const q = (postsMgrState.searchQuery || '').trim().toLowerCase();
+        const filtered = postsMgrState.posts.filter(p => {
+            if (postsMgrState.filter === 'published' && p.status !== 'published') return false;
+            if (postsMgrState.filter === 'pending_approval' && p.status !== 'pending_approval') return false;
+            if (postsMgrState.filter === 'other' && (p.status === 'published' || p.status === 'pending_approval')) return false;
+            if (q) {
+                const hay = `${p.groupName || ''} ${p.groupUrl || ''} ${p.content || ''}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        if (!filtered.length) {
+            container.innerHTML = `
+                <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+                    <div class="text-3xl">📋</div>
+                    <div class="text-sm font-extrabold text-slate-800">Chưa có bài đăng nào khớp bộ lọc</div>
+                    <p class="text-xs text-slate-500 max-w-md mx-auto">
+                        Mỗi khi bạn chạy <b>Chiến Dịch Tự Động</b> đăng bài lên các nhóm Facebook, từng bài viết sẽ tự động xuất hiện tại đây để theo dõi duyệt bài & quản lý comment riêng biệt!
+                    </p>
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = '';
+
+        filtered.forEach(post => {
+            const stMeta = getStatusBadgeMarkup(post);
+            const comments = Array.isArray(post.comments) ? post.comments : [];
+            const sentCount = comments.filter(c => c.status === 'sent').length;
+            const waitCount = comments.filter(c => c.status === 'waiting_approval' || c.status === 'queued').length;
+            const isExpanded = postsMgrState.expandedPostIds.has(post.id);
+            const isEditingUrl = postsMgrState.editUrlPostIds.has(post.id);
+            const draftVal = postsMgrState.draftComments[post.id] || '';
+            const draftFile = postsMgrState.draftMediaFiles[post.id] || null;
+
+            const card = document.createElement('div');
+            card.className = `bg-white rounded-2xl border-2 ${stMeta.cardBorder} shadow-sm overflow-hidden transition`;
+
+            const targetOpenUrl = post.postUrl || (post.status === 'pending_approval' ? post.pendingUrl : post.groupUrl) || post.groupUrl;
+
+            card.innerHTML = `
+                <div class="p-4 sm:p-5 space-y-3">
+                    <!-- Hàng tiêu đề bài đăng -->
+                    <div class="flex flex-wrap items-start justify-between gap-2.5">
+                        <div class="min-w-0 flex-1 space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-xs font-extrabold text-slate-900">📌 ${escapeHtml(post.groupName || 'Nhóm Facebook')}</span>
+                                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${stMeta.cls}">${stMeta.label}</span>
+                                ${post.mediaCount > 0 ? `<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold">🖼️ ${post.mediaCount} media</span>` : ''}
+                            </div>
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                                <span>🕒 Đăng: <b>${formatVNDateTime(post.createdAt)}</b></span>
+                                ${post.approvedAt ? `<span class="text-emerald-700 font-bold">🎉 Admin duyệt: ${formatVNDateTime(post.approvedAt)}</span>` : ''}
+                                ${post.lastCheckedAt ? `<span>🔍 Kiểm tra gần nhất: ${formatVNDateTime(post.lastCheckedAt)}</span>` : ''}
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <a href="${escapeHtml(targetOpenUrl)}" target="_blank" rel="noopener noreferrer"
+                                class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition ${post.postUrl ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'}">
+                                ${post.postUrl ? '🔗 Mở Bài Đã Đăng' : '⏳ Xem Chờ Duyệt'}
+                            </a>
+                            <button type="button" class="btn-check-one px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold transition">
+                                🔄 Kiểm tra duyệt
+                            </button>
+                            <button type="button" class="btn-toggle-cmt px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition ${isExpanded ? 'bg-indigo-600 text-white shadow-xs' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'}">
+                                💬 Comment (${sentCount}${waitCount ? ` • ⏳${waitCount}` : ''})
+                            </button>
+                            <button type="button" class="btn-edit-url px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition" title="Gắn hoặc sửa link bài viết thủ công">
+                                ✏️ Link
+                            </button>
+                            <button type="button" class="btn-del-post px-2 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold transition" title="Xóa khỏi danh sách quản lý">
+                                🗑️
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Nội dung tóm tắt bài viết -->
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed max-h-24 overflow-y-auto custom-scrollbar">${escapeHtml(post.content || '(Không có văn bản)')}</div>
+
+                    ${post.statusMessage ? `<div class="text-[11px] font-semibold ${post.status === 'published' ? 'text-emerald-700' : post.status === 'pending_approval' ? 'text-amber-800' : 'text-rose-700'}">📡 Trạng thái chi tiết: ${escapeHtml(post.statusMessage)}</div>` : ''}
+
+                    <!-- Khung gắn link bài viết thủ công (nếu người dùng bấm ✏️ Link) -->
+                    <div class="${isEditingUrl ? '' : 'hidden'} p-3 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-wrap items-center gap-2">
+                        <input type="url" class="inp-manual-url flex-1 min-w-[220px] px-3 py-1.5 text-xs font-mono bg-white border border-blue-300 rounded-lg"
+                            value="${escapeHtml(post.postUrl || '')}" placeholder="Dán link trực tiếp của bài viết sau khi Admin duyệt (https://www.facebook.com/groups/.../posts/...)">
+                        <button type="button" class="btn-save-url px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">💾 Lưu Link & Đánh Dấu Đã Duyệt</button>
+                    </div>
+                </div>
+
+                <!-- KHUNG QUẢN LÝ COMMENT RIÊNG CỦA BÀI VIẾT NÀY -->
+                <div class="${isExpanded ? '' : 'hidden'} border-t border-slate-200 bg-slate-50/80 p-4 sm:p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h5 class="text-xs font-extrabold text-indigo-900">💬 Quản Lý Bình Luận Trên Bài Viết Này</h5>
+                            <p class="text-[11px] text-slate-500">
+                                ${post.status === 'published'
+                                    ? 'Bài đã được Admin duyệt công khai — bình luận bạn thêm sẽ được Auto-Pilot thả thẳng vào bài này.'
+                                    : 'Bài đang chờ Admin duyệt — bình luận bạn thêm sẽ tự xếp hàng & tự thả ngay lập tức khi Admin bấm duyệt!'}
+                            </p>
+                        </div>
+                        <button type="button" class="btn-import-ai-cmt px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition">
+                            ✨ Nạp 5 Mồi Câu AI Đang Có
+                        </button>
+                    </div>
+
+                    <!-- Danh sách bình luận đã thả / đang chờ của bài này -->
+                    <div class="space-y-2">
+                        ${comments.length ? comments.map((c, idx) => {
+                            const cm = getCommentBadgeMarkup(c.status);
+                            return `
+                                <div class="p-3 rounded-xl bg-white border border-slate-200 text-xs flex items-start justify-between gap-2.5">
+                                    <div class="min-w-0 flex-1 space-y-1">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="font-extrabold text-slate-800">#${idx + 1}</span>
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${cm.cls}">${cm.label}</span>
+                                            ${c.mediaName ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">📎 ${escapeHtml(c.mediaName)}</span>` : ''}
+                                            <span class="text-[10px] text-slate-400">${c.sentAt ? 'Đã thả lúc ' + formatVNDateTime(c.sentAt) : 'Tạo lúc ' + formatVNDateTime(c.createdAt)}</span>
+                                        </div>
+                                        <div class="text-slate-700 whitespace-pre-wrap break-words">${escapeHtml(c.text || '(Chỉ đính kèm ảnh/video)')}</div>
+                                        ${c.note ? `<div class="text-[10px] text-slate-500 italic">${escapeHtml(c.note)}</div>` : ''}
+                                    </div>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        ${(c.status === 'failed' || c.status === 'waiting_approval') ? `<button type="button" data-cmt-id="${escapeHtml(c.id)}" class="btn-retry-cmt px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold">🔁 Thả ngay</button>` : ''}
+                                        <button type="button" data-cmt-id="${escapeHtml(c.id)}" class="btn-del-cmt px-2 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 text-[10px] font-bold">×</button>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('') : '<p class="text-xs text-slate-400 italic text-center py-3 bg-white rounded-xl border border-dashed border-slate-200">Bài viết này chưa có bình luận quản lý nào. Hãy thêm bình luận bên dưới!</p>'}
+                    </div>
+
+                    <!-- Khung soạn thêm bình luận cho bài viết này -->
+                    <div class="p-3.5 rounded-2xl bg-white border border-indigo-200 space-y-2.5">
+                        <label class="block text-xs font-bold text-slate-800">Thêm bình luận mới cho bài này (Mỗi dòng là 1 bình luận, hỗ trợ {A|B|C}):</label>
+                        <textarea rows="2" class="ta-new-cmt w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            placeholder="Nhập nội dung bình luận muốn thả vào bài này...">${escapeHtml(draftVal)}</textarea>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-[11px] font-bold cursor-pointer transition">
+                                <span>🖼️ ${draftFile ? 'Đã chọn: ' + escapeHtml(draftFile.name.slice(0, 22)) : 'Đính kèm Ảnh/Video (tùy chọn)'}</span>
+                                <input type="file" accept="image/*,video/mp4,video/quicktime,video/webm" class="inp-cmt-media hidden">
+                            </label>
+                            <div class="flex items-center gap-2 ml-auto">
+                                ${draftFile ? '<button type="button" class="btn-clear-cmt-media text-[11px] font-bold text-rose-600 hover:underline">Gỡ ảnh</button>' : ''}
+                                <button type="button" class="btn-submit-cmt px-4 py-2 rounded-xl text-white text-xs font-extrabold shadow-sm transition ${post.status === 'published' ? 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700' : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600'}">
+                                    ${post.status === 'published' ? '💬 Thả Comment Ngay Lên Bài Này' : '⏳ Xếp Hàng Comment (Tự Thả Khi Duyệt)'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // Gắn sự kiện cho các nút trên thẻ bài đăng
+            card.querySelector('.btn-check-one').onclick = () => triggerCheckPostsApprovalNow(post.id);
+            card.querySelector('.btn-toggle-cmt').onclick = () => {
+                if (postsMgrState.expandedPostIds.has(post.id)) postsMgrState.expandedPostIds.delete(post.id);
+                else postsMgrState.expandedPostIds.add(post.id);
+                renderPostsManagerList(true);
+            };
+            card.querySelector('.btn-edit-url').onclick = () => {
+                if (postsMgrState.editUrlPostIds.has(post.id)) postsMgrState.editUrlPostIds.delete(post.id);
+                else postsMgrState.editUrlPostIds.add(post.id);
+                renderPostsManagerList(true);
+            };
+            card.querySelector('.btn-save-url').onclick = async () => {
+                const val = (card.querySelector('.inp-manual-url')?.value || '').trim();
+                if (!val || !/^https?:\/\//i.test(val)) {
+                    safeToast('Vui lòng dán đường link bài viết Facebook hợp lệ (bắt đầu bằng https://)!', 'warning');
+                    return;
+                }
+                await performPostsManagerAction({ postId: post.id, action: 'set_post_url', postUrl: val }, '✅ Đã cập nhật link bài viết & đánh dấu Admin đã duyệt!');
+                postsMgrState.editUrlPostIds.delete(post.id);
+            };
+            card.querySelector('.btn-del-post').onclick = () => {
+                const doDel = () => performPostsManagerAction({ postId: post.id, action: 'delete_post' }, '🗑️ Đã xóa bài khỏi danh sách quản lý.');
+                if (typeof window.openConfirmModal === 'function') {
+                    window.openConfirmModal(`Xóa bài đăng tại "${post.groupName || 'nhóm này'}" khỏi bảng quản lý?`, doDel);
+                } else {
+                    doDel();
+                }
+            };
+
+            const ta = card.querySelector('.ta-new-cmt');
+            if (ta) {
+                ta.addEventListener('input', () => {
+                    postsMgrState.draftComments[post.id] = ta.value;
+                });
+            }
+
+            const mediaInp = card.querySelector('.inp-cmt-media');
+            if (mediaInp) {
+                mediaInp.addEventListener('change', (ev) => {
+                    const f = (ev.target.files || [])[0];
+                    if (f) {
+                        postsMgrState.draftMediaFiles[post.id] = f;
+                        renderPostsManagerList(true);
+                    }
+                });
+            }
+            const clearMediaBtn = card.querySelector('.btn-clear-cmt-media');
+            if (clearMediaBtn) {
+                clearMediaBtn.onclick = () => {
+                    delete postsMgrState.draftMediaFiles[post.id];
+                    renderPostsManagerList(true);
+                };
+            }
+
+            const importAiBtn = card.querySelector('.btn-import-ai-cmt');
+            if (importAiBtn) {
+                importAiBtn.onclick = () => {
+                    const aiQueue = (window.state && Array.isArray(window.state.curiousCommentsQueue))
+                        ? window.state.curiousCommentsQueue
+                        : [];
+                    if (!aiQueue.length) {
+                        safeToast('Chưa có 5 mồi câu AI nào trong mục Chiến Dịch Tự Động! Hãy tạo bài AI trước hoặc gõ tay bình luận.', 'warning');
+                        return;
+                    }
+                    postsMgrState.draftComments[post.id] = aiQueue.join('\n');
+                    renderPostsManagerList(true);
+                    safeToast(`✨ Đã nạp ${aiQueue.length} bình luận mồi câu AI vào ô soạn của bài này!`, 'success');
+                };
+            }
+
+            const submitCmtBtn = card.querySelector('.btn-submit-cmt');
+            if (submitCmtBtn) {
+                submitCmtBtn.onclick = () => submitCommentForTrackedPost(post.id);
+            }
+
+            card.querySelectorAll('.btn-retry-cmt').forEach(btn => {
+                btn.onclick = () => performPostsManagerAction({
+                    postId: post.id,
+                    action: 'retry_comment',
+                    commentId: btn.getAttribute('data-cmt-id')
+                }, '🚀 Đã gửi lệnh thả bình luận ngay lên bài viết!');
+            });
+
+            card.querySelectorAll('.btn-del-cmt').forEach(btn => {
+                btn.onclick = () => performPostsManagerAction({
+                    postId: post.id,
+                    action: 'delete_comment',
+                    commentId: btn.getAttribute('data-cmt-id')
+                }, 'Đã xóa bình luận khỏi bài viết.');
+            });
+
+            container.appendChild(card);
+        });
+    }
+
+    async function pollPostsManagerState(forceRender = false) {
+        try {
+            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/posts-manager`, { method: 'GET' });
+            if (!res.ok) return;
+            const data = await res.json().catch(() => ({}));
+            if (!data || !data.ok) return;
+
+            const incomingPosts = Array.isArray(data.posts) ? data.posts : [];
+
+            // Phát hiện tức thì các bài vừa chuyển từ "Chờ Admin duyệt" -> "Đã duyệt công khai"
+            incomingPosts.forEach(p => {
+                const prev = postsMgrState.knownPostStatuses[p.id];
+                if (prev === 'pending_approval' && p.status === 'published') {
+                    safeToast(`🎉 Tin vui! Quản trị viên nhóm "${p.groupName || 'Facebook'}" vừa DUYỆT bài đăng của bạn!`, 'success');
+                    safeLog(`[Duyệt Bài Tự Động] 🎉 Bài đăng tại "${p.groupName}" đã được Admin duyệt! Link: ${p.postUrl || ''}`, 'success');
+                    try {
+                        if (typeof window.playSoftNotificationBeep === 'function') window.playSoftNotificationBeep();
+                        if (typeof window.refreshPostTrackingStatus === 'function') window.refreshPostTrackingStatus(false);
+                    } catch (_) {}
+                }
+                postsMgrState.knownPostStatuses[p.id] = p.status;
+            });
+
+            postsMgrState.posts = incomingPosts;
+            if (data.config) postsMgrState.config = { ...postsMgrState.config, ...data.config };
+            if (data.stats) postsMgrState.stats = { ...postsMgrState.stats, ...data.stats };
+
+            renderPostsManagerKPIs();
+
+            const sig = JSON.stringify({
+                posts: incomingPosts.map(p => [p.id, p.status, p.postUrl, p.approvedAt, p.lastCheckedAt, (p.comments || []).map(c => [c.id, c.status, c.sentAt])]),
+                filter: postsMgrState.filter
+            });
+
+            if (forceRender || sig !== postsMgrState.lastRenderSignature) {
+                postsMgrState.lastRenderSignature = sig;
+                renderPostsManagerList(forceRender);
+            }
+        } catch (_) {}
+    }
+
+    async function savePostsManagerConfig() {
+        const enabled = Boolean(document.getElementById('s47AutoCheckToggle')?.checked);
+        const mins = Math.max(1, Math.min(60, parseInt(document.getElementById('s47AutoCheckIntervalSelect')?.value || '3', 10) || 3));
+        try {
+            const res = await bridgePostJson('/posts-manager/config', {
+                autoCheckEnabled: enabled,
+                intervalMinutes: mins
+            });
+            if (res.ok) {
+                postsMgrState.config.autoCheckEnabled = enabled;
+                postsMgrState.config.intervalMinutes = mins;
+                safeToast(
+                    enabled
+                        ? `✅ Đã bật tự động kiểm tra Admin duyệt bài mỗi ${mins} phút!`
+                        : 'Đã tạm tắt tự động kiểm tra duyệt bài định kỳ.',
+                    'success'
+                );
+            }
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe) để lưu cài đặt kiểm tra duyệt bài!', 'warning');
+        }
+    }
+
+    async function triggerCheckPostsApprovalNow(postId = '') {
+        try {
+            const res = await bridgePostJson('/posts-manager/check-now', { postId });
+            if (res.ok) {
+                safeToast(
+                    postId
+                        ? '🔍 Auto-Pilot đang kiểm tra trạng thái duyệt của bài viết này...'
+                        : '🔍 Auto-Pilot đang kiểm tra toàn bộ bài đang chờ Admin duyệt!',
+                    'info'
+                );
+                setTimeout(() => pollPostsManagerState(true), 4500);
+            } else {
+                safeToast(res.data?.error || 'Không gửi được lệnh kiểm tra duyệt bài!', 'warning');
+            }
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe)! Hãy mở phần mềm AI_FB_AutoPilot_Pro.exe trước.', 'warning');
+        }
+    }
+
+    async function submitCommentForTrackedPost(postId) {
+        const rawText = (postsMgrState.draftComments[postId] || '').trim();
+        const mediaFile = postsMgrState.draftMediaFiles[postId] || null;
+        const lines = parseLineList(rawText);
+
+        if (!lines.length && !mediaFile) {
+            safeToast('Vui lòng nhập nội dung bình luận hoặc chọn ảnh/video đính kèm trước!', 'warning');
+            return;
+        }
+
+        const fd = new FormData();
+        fd.append('postId', postId);
+        fd.append('comments', JSON.stringify(lines.length ? lines : ['']));
+        if (mediaFile) {
+            fd.append('media', mediaFile, mediaFile.name || 'comment_media.jpg');
+        }
+
+        try {
+            const res = await nativeFetch(`${ROBOT_BRIDGE_ORIGIN}/posts-manager/comment`, {
+                method: 'POST',
+                body: fd
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                safeToast(`Lỗi thêm bình luận: ${data.error || 'Auto-Pilot từ chối'}`, 'error');
+                return;
+            }
+            postsMgrState.draftComments[postId] = '';
+            delete postsMgrState.draftMediaFiles[postId];
+            safeToast(data.message || '✅ Đã thêm bình luận vào bài viết!', 'success');
+            await pollPostsManagerState(true);
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe) để gửi bình luận!', 'warning');
+        }
+    }
+
+    async function performPostsManagerAction(payload, okMsg) {
+        try {
+            const res = await bridgePostJson('/posts-manager/action', payload);
+            if (res.ok && res.data?.ok) {
+                if (okMsg) safeToast(okMsg, 'success');
+                await pollPostsManagerState(true);
+            } else {
+                safeToast(res.data?.error || 'Không thực hiện được thao tác!', 'warning');
+            }
+        } catch (_) {
+            safeToast('Chưa kết nối Auto-Pilot (.exe)!', 'warning');
+        }
+    }
+
+    function injectPostsManagerUI() {
+        // 1. Nút menu mới bên cột trái: "📋 Quản Lý Bài & Comment"
+        const seedingNavBtn = document.querySelector('#appSidebar [data-nav="auto-seeding"]')
+            || document.querySelector('#appSidebar [data-nav="campaign"]');
+        if (seedingNavBtn && !document.querySelector('#appSidebar [data-nav="posts-manager"]')) {
+            const pmBtn = document.createElement('button');
+            pmBtn.type = 'button';
+            pmBtn.setAttribute('data-nav', 'posts-manager');
+            pmBtn.className = 'nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800/80 hover:text-white transition';
+            pmBtn.innerHTML = `
+                <span class="flex items-center gap-3">📋 <span>Quản Lý Bài & Comment</span></span>
+                <span id="s47SidebarPendingBadge" class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[9px] font-extrabold">MỚI</span>
+            `;
+            pmBtn.onclick = () => window.switchSaaSView('posts-manager');
+            seedingNavBtn.insertAdjacentElement('afterend', pmBtn);
+        }
+
+        // 2. Nút truy cập nhanh ngay trong bảng "Trạng Thái Bài Đăng Trên Các Nhóm" ở trang Chiến Dịch
+        const trackingHeader = document.querySelector('#postTrackingSection .flex');
+        if (trackingHeader && !document.getElementById('s47OpenManagerFromTrackingBtn')) {
+            const jumpBtn = document.createElement('button');
+            jumpBtn.id = 's47OpenManagerFromTrackingBtn';
+            jumpBtn.type = 'button';
+            jumpBtn.className = 'px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition shrink-0';
+            jumpBtn.textContent = '📋 Quản lý từng bài & Comment →';
+            jumpBtn.onclick = () => window.switchSaaSView('posts-manager');
+            trackingHeader.appendChild(jumpBtn);
+        }
+
+        // 3. Trang giao diện chính "#view-posts-manager"
+        const campaignView = document.getElementById('view-campaign');
+        if (campaignView && campaignView.parentElement && !document.getElementById('view-posts-manager')) {
+            const section = document.createElement('section');
+            section.id = 'view-posts-manager';
+            section.className = 'saas-view hidden space-y-5';
+            section.innerHTML = `
+                <!-- Banner điều khiển tự động kiểm tra duyệt bài -->
+                <div class="p-5 rounded-3xl bg-gradient-to-r from-slate-950 via-indigo-950 to-blue-950 text-white border border-indigo-500/30 shadow-lg flex flex-wrap items-center justify-between gap-4">
+                    <div class="space-y-1 max-w-2xl">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[10px] font-extrabold">AUTO-APPROVAL TRACKER</span>
+                            <h3 class="text-base font-extrabold">Quản Lý Bài Đăng & Comment Theo Từng Bài Viết</h3>
+                        </div>
+                        <p class="text-xs text-slate-300 leading-relaxed">
+                            Tự động theo dõi các bài <b>⏳ Chờ Quản trị viên duyệt</b> — ngay khi Admin bấm duyệt, phần mềm tự cập nhật link công khai & tự thả toàn bộ bình luận đang xếp hàng cho bài đó!
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-bold cursor-pointer">
+                            <input type="checkbox" id="s47AutoCheckToggle" checked class="rounded text-emerald-500">
+                            <span>Tự kiểm tra mỗi</span>
+                            <select id="s47AutoCheckIntervalSelect" class="bg-slate-900 text-emerald-300 border border-slate-700 rounded-lg px-2 py-0.5 text-xs font-extrabold focus:outline-none">
+                                <option value="2">2 phút</option>
+                                <option value="3" selected>3 phút</option>
+                                <option value="5">5 phút</option>
+                                <option value="10">10 phút</option>
+                            </select>
+                        </label>
+                        <button type="button" id="s47CheckAllNowBtn" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-extrabold text-xs shadow transition">
+                            🔍 Kiểm Tra Duyệt Ngay
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 4 Thẻ Thống Kê Nhanh -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                        <div class="text-[11px] font-bold text-slate-500">Tổng Bài Đang Quản Lý</div>
+                        <div id="s47KpiTotal" class="text-2xl font-extrabold text-slate-900 mt-1">0</div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
+                        <div class="text-[11px] font-bold text-emerald-700">✅ Admin Đã Duyệt</div>
+                        <div id="s47KpiPublished" class="text-2xl font-extrabold text-emerald-600 mt-1">0</div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm">
+                        <div class="text-[11px] font-bold text-amber-800">⏳ Chờ Admin Duyệt</div>
+                        <div id="s47KpiPending" class="text-2xl font-extrabold text-amber-600 mt-1">0</div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-indigo-200 p-4 shadow-sm">
+                        <div class="text-[11px] font-bold text-indigo-700">💬 Comment (Đã thả / Tổng)</div>
+                        <div id="s47KpiComments" class="text-2xl font-extrabold text-indigo-600 mt-1">0 / 0</div>
+                    </div>
+                </div>
+
+                <!-- Thanh lọc & tìm kiếm -->
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" id="s47FilterBtn_all" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-900 text-white shadow-sm">Tất cả</button>
+                        <button type="button" id="s47FilterBtn_published" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200">✅ Đã duyệt</button>
+                        <button type="button" id="s47FilterBtn_pending_approval" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200">⏳ Chờ Admin duyệt</button>
+                        <button type="button" id="s47FilterBtn_other" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200">⚠️ Lỗi / Khác</button>
+                    </div>
+                    <div class="flex items-center gap-2 flex-1 sm:flex-initial">
+                        <input type="text" id="s47SearchInput" placeholder="🔎 Tìm tên nhóm hoặc nội dung bài..."
+                            class="w-full sm:w-64 px-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <button type="button" id="s47RefreshListBtn" class="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold shrink-0">
+                            🔄 Làm mới
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Danh sách từng bài viết & khung quản lý comment -->
+                <div id="s47PostsManagerList" class="space-y-3.5"></div>
+            `;
+            campaignView.parentElement.appendChild(section);
+
+            document.getElementById('s47AutoCheckToggle').onchange = savePostsManagerConfig;
+            document.getElementById('s47AutoCheckIntervalSelect').onchange = savePostsManagerConfig;
+            document.getElementById('s47CheckAllNowBtn').onclick = () => triggerCheckPostsApprovalNow('');
+            document.getElementById('s47RefreshListBtn').onclick = () => pollPostsManagerState(true);
+
+            ['all', 'published', 'pending_approval', 'other'].forEach(key => {
+                document.getElementById(`s47FilterBtn_${key}`).onclick = () => {
+                    postsMgrState.filter = key;
+                    renderPostsManagerFilterButtons();
+                    renderPostsManagerList(true);
+                };
+            });
+
+            document.getElementById('s47SearchInput').addEventListener('input', (e) => {
+                postsMgrState.searchQuery = e.target.value || '';
+                renderPostsManagerList(true);
+            });
+
+            renderPostsManagerFilterButtons();
+            pollPostsManagerState(true);
+
+            if (postsMgrState.pollTimer) clearInterval(postsMgrState.pollTimer);
+            postsMgrState.pollTimer = setInterval(() => pollPostsManagerState(false), 12000);
+        }
+    }
+
+    // =========================================================================
     // 6. TIÊM GIAO DIỆN GIAI ĐOẠN 3 + MỤC MỚI "💬 SEEDING BÀI NHÓM"
     // =========================================================================
     function readStage3InputsToConfig() {
@@ -1606,8 +2263,9 @@
         window.switchSaaSView = function patchedSwitchSaaSView(viewName) {
             const seedSection = document.getElementById('view-auto-seeding');
             const dlSection = document.getElementById('view-download-center');
+            const pmSection = document.getElementById('view-posts-manager');
 
-            if (viewName === 'auto-seeding' || viewName === 'download-center') {
+            if (viewName === 'auto-seeding' || viewName === 'download-center' || viewName === 'posts-manager') {
                 document.querySelectorAll('.saas-view, [id^="view-"]').forEach(sec => sec.classList.add('hidden'));
                 document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('nav-item-active'));
                 const navBtn = document.querySelector(`[data-nav="${viewName}"]`);
@@ -1621,6 +2279,11 @@
                     if (titleEl) titleEl.textContent = 'Seeding Bài Viết Trong Nhóm';
                     if (subEl) subEl.textContent = 'Gắn link nhóm/bài viết, link sản phẩm đính kèm, ảnh/video & tự động thả bình luận theo lịch';
                     refreshAutoSeedHistory();
+                } else if (viewName === 'posts-manager') {
+                    if (pmSection) pmSection.classList.remove('hidden');
+                    if (titleEl) titleEl.textContent = 'Quản Lý Bài Đăng & Comment Theo Từng Bài';
+                    if (subEl) subEl.textContent = 'Tự động phát hiện Admin duyệt bài, quản lý danh sách bài đăng và thả bình luận riêng trên từng bài';
+                    pollPostsManagerState(true);
                 } else {
                     if (dlSection) dlSection.classList.remove('hidden');
                     if (titleEl) titleEl.textContent = 'Trung Tâm Tải App (PC & Điện Thoại)';
@@ -1634,6 +2297,7 @@
 
             if (seedSection) seedSection.classList.add('hidden');
             if (dlSection) dlSection.classList.add('hidden');
+            if (pmSection) pmSection.classList.add('hidden');
             if (typeof origSwitch === 'function') {
                 return origSwitch(viewName);
             }
@@ -1921,7 +2585,7 @@
 
     function injectStage3UI() {
         const sidebarVer = document.querySelector('#appSidebar .bg-emerald-500\\/20');
-        if (sidebarVer) sidebarVer.textContent = 'SAAS PRO v4.6 EXE';
+        if (sidebarVer) sidebarVer.textContent = 'SAAS PRO v4.7 EXE';
 
         const campaignView = document.getElementById('view-campaign');
         if (campaignView && !document.getElementById('s3CampaignTopBar')) {
@@ -1956,6 +2620,9 @@
                         <button type="button" id="s3TopOpenSeedingBtn" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 font-bold transition">
                             💬 Seeding Bài Nhóm
                         </button>
+                        <button type="button" id="s3TopOpenPostsMgrBtn" class="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-400/40 font-bold transition">
+                            📋 Bài & Comment
+                        </button>
                         <button type="button" id="s3TopOpenDownloadBtn" class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-400/40 font-bold transition">
                             ⬇️ Tải App
                         </button>
@@ -1969,6 +2636,7 @@
 
             document.getElementById('s3ResetSafetyBtn').onclick = resetSafetyBrakeState;
             document.getElementById('s3TopOpenSeedingBtn').onclick = () => window.switchSaaSView && window.switchSaaSView('auto-seeding');
+            document.getElementById('s3TopOpenPostsMgrBtn').onclick = () => window.switchSaaSView && window.switchSaaSView('posts-manager');
             document.getElementById('s3TopOpenDownloadBtn').onclick = () => window.switchSaaSView && window.switchSaaSView('download-center');
             document.getElementById('s3QuickProfileSelect').onchange = (e) => {
                 switchActiveFacebookProfile(e.target.value, false);
@@ -2085,6 +2753,7 @@
         updateCampaignProfileBar();
         updatePacingStatusPill();
         injectAutoSeedingModuleUI();
+        injectPostsManagerUI();
         injectDownloadCenterUI();
     }
 
@@ -2096,9 +2765,9 @@
             injectStage3UI();
             pushStage3ConfigToAutoPilot(false);
             startSafetyBrakeMonitor();
-            safeLog(`[Bản Vá ${STAGE3_VERSION}] Đã kích hoạt Trung Tâm Tải App (PC .EXE + Mobile Android/iPhone + Mã QR) & Seeding Bài Nhóm!`, 'success');
+            safeLog(`[Bản Vá ${STAGE3_VERSION}] Đã kích hoạt Tự Động Cập Nhật Duyệt Bài & Quản Lý Comment Theo Từng Bài!`, 'success');
         } catch (err) {
-            console.error('[Stage 3/4.6 Patch Error]', err);
+            console.error('[Stage 3/4.7 Patch Error]', err);
         }
     }
 
