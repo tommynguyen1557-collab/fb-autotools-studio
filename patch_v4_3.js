@@ -19,7 +19,7 @@
     // 🔗 DÁN LINK GOOGLE DRIVE TẢI FILE "AI_FB_AutoPilot_Pro.zip/.rar" VÀO ĐÂY
     // (Sau khi dán vào giữa 2 dấu nháy đơn, mọi khách hàng bấm Tải Windows sẽ tải được ngay!)
     // =========================================================================
-    const DEFAULT_WINDOWS_DOWNLOAD_URL = 'https://drive.google.com/file/d/10lunODKSJJ1MDATgmm_a630W4_EKL-oH/view?usp=sharing';
+    const DEFAULT_WINDOWS_DOWNLOAD_URL = 'https://github.com/tommynguyen1557-collab/fb-autotools-studio/releases/download/v4.7/AI_FB_AutoPilot_Pro.zip';
     const PUBLIC_WEB_APP_URL = 'https://tommynguyen1557-collab.github.io/fb-autotools-studio/saas_pro_v4.html';
 
     const STAGE3_VERSION = 'v4.7 Post & Comment Manager';
